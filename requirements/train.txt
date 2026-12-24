@@ -1,0 +1,15 @@
+# Обучение, конвертация, оптимизация, мониторинг дрифта и переобучение.
+# torch ставится отдельно: в Docker - CPU-сборка с download.pytorch.org.
+-r api.txt
+# evidently 0.7 несовместим с pandas 3 (удален infer_dtype_from_object)
+pandas==2.3.3
+torch==2.15.0
+onnx==1.23.2
+onnxscript==0.7.2
+scikit-learn==1.9.1
+mlflow==3.18.1
+dvc[s3]==3.67.1
+evidently==0.7.23
+matplotlib==3.11.2
+xlrd==2.0.2
+requests==2.34.2

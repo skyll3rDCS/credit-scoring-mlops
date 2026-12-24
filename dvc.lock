@@ -1,0 +1,262 @@
+schema: '2.0'
+stages:
+  download:
+    cmd: PYTHONPATH=src python -m credit_scoring.data.load
+    deps:
+    - path: src/credit_scoring/data/load.py
+      hash: md5
+      md5: 460f3bd3acef1c8efcde3266176384b8
+      size: 4997
+    params:
+      params.yaml:
+        data.labeled_batches: []
+        data.raw_filename: UCI_Credit_Card.csv
+    outs:
+    - path: data/raw/UCI_Credit_Card.csv
+      hash: md5
+      md5: 940b416bb13a9b24bb5c9e1589284005
+      size: 2862995
+  prepare:
+    cmd: PYTHONPATH=src python -m credit_scoring.data.prepare
+    deps:
+    - path: data/raw/UCI_Credit_Card.csv
+      hash: md5
+      md5: 940b416bb13a9b24bb5c9e1589284005
+      size: 2862995
+    - path: src/credit_scoring/data/features.py
+      hash: md5
+      md5: 3f53016741ee8dcbefee15e1d2cd557c
+      size: 3774
+    - path: src/credit_scoring/data/prepare.py
+      hash: md5
+      md5: c5a25749c17906f8a0dbf071c6b7c26f
+      size: 2764
+    params:
+      params.yaml:
+        prepare:
+          test_size: 0.2
+          random_state: 42
+    outs:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: d7d8b16d9492a353fdae39a328c4d0d0
+      size: 1305849
+    - path: data/processed/train.csv
+      hash: md5
+      md5: 0dec66d2ce9a3c24f82aacaea27d6aa2
+      size: 5225962
+  train:
+    cmd: PYTHONPATH=src python -m credit_scoring.models.train
+    deps:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: d7d8b16d9492a353fdae39a328c4d0d0
+      size: 1305849
+    - path: data/processed/train.csv
+      hash: md5
+      md5: 0dec66d2ce9a3c24f82aacaea27d6aa2
+      size: 5225962
+    - path: src/credit_scoring/data/features.py
+      hash: md5
+      md5: 3f53016741ee8dcbefee15e1d2cd557c
+      size: 3774
+    - path: src/credit_scoring/models/encoder.py
+      hash: md5
+      md5: c3d6945b2a33f87d45338e8bad3ded97
+      size: 8694
+    - path: src/credit_scoring/models/network.py
+      hash: md5
+      md5: e6d3cca498f0c115a40be9dd89c41805
+      size: 3289
+    - path: src/credit_scoring/models/train.py
+      hash: md5
+      md5: e5c986b7e1d8e48d043b49d1423fedd9
+      size: 9420
+    params:
+      params.yaml:
+        train:
+          experiment_name: credit_scoring_nn
+          registered_model_name: credit-scoring-nn
+          random_state: 42
+          validation_size: 0.15
+          hidden_sizes:
+          - 256
+          - 128
+          - 64
+          dropout: 0.4
+          learning_rate: 0.001
+          weight_decay: 0.01
+          batch_size: 512
+          max_epochs: 80
+          patience: 10
+          threshold: 0.5
+    outs:
+    - path: models/nn/encoder.json
+      hash: md5
+      md5: c7d176e197be8fbe92f022a393cc310b
+      size: 1648
+    - path: models/nn/model.pt
+      hash: md5
+      md5: 665c01a96d159640d58cfdcad6519855
+      size: 213957
+    - path: reports/figures/nn_learning_curve.png
+      hash: md5
+      md5: 8705feea4d41bc55fef8b48e772b3122
+      size: 57632
+    - path: reports/train_metrics.json
+      hash: md5
+      md5: 56bcc5ec416ba8b26e02a63068e862a5
+      size: 703
+  export_onnx:
+    cmd: PYTHONPATH=src python -m credit_scoring.optimization.export_onnx && 
+      PYTHONPATH=src python -m credit_scoring.optimization.validate_onnx
+    deps:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: d7d8b16d9492a353fdae39a328c4d0d0
+      size: 1305849
+    - path: models/nn/encoder.json
+      hash: md5
+      md5: c7d176e197be8fbe92f022a393cc310b
+      size: 1648
+    - path: models/nn/model.pt
+      hash: md5
+      md5: 665c01a96d159640d58cfdcad6519855
+      size: 213957
+    - path: src/credit_scoring/optimization/export_onnx.py
+      hash: md5
+      md5: a58eb71ce25c06001512e5e99008dbff
+      size: 4150
+    - path: src/credit_scoring/optimization/onnx_utils.py
+      hash: md5
+      md5: 829e5c3de2320eee973fe30d974c03c1
+      size: 2512
+    - path: src/credit_scoring/optimization/validate_onnx.py
+      hash: md5
+      md5: 21baf6988da50efe225b5a299903024e
+      size: 7382
+    params:
+      params.yaml:
+        onnx:
+          opset: 18
+          atol: 1e-05
+    outs:
+    - path: models/onnx/model.onnx
+      hash: md5
+      md5: 4fd6977392f44bf91b7574ca2a0190b4
+      size: 228234
+    - path: reports/onnx_validation.json
+      hash: md5
+      md5: ee46fb9b0905e1c2903c81be729f245a
+      size: 2157
+  optimize:
+    cmd: PYTHONPATH=src python -m credit_scoring.optimization.optimize
+    deps:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: d7d8b16d9492a353fdae39a328c4d0d0
+      size: 1305849
+    - path: data/processed/train.csv
+      hash: md5
+      md5: 0dec66d2ce9a3c24f82aacaea27d6aa2
+      size: 5225962
+    - path: models/nn/model.pt
+      hash: md5
+      md5: 665c01a96d159640d58cfdcad6519855
+      size: 213957
+    - path: models/onnx/model.onnx
+      hash: md5
+      md5: 4fd6977392f44bf91b7574ca2a0190b4
+      size: 228234
+    - path: src/credit_scoring/optimization/optimize.py
+      hash: md5
+      md5: 36ab6abcb29035503b74e83dde34b470
+      size: 10713
+    params:
+      params.yaml:
+        optimize:
+          calibration_rows: 2000
+          prune_ratio: 0.5
+          finetune_epochs: 10
+          max_auc_drop: 0.005
+    outs:
+    - path: models/nn/model_pruned.pt
+      hash: md5
+      md5: bd8feca413e9c7f35664b99bb3b64349
+      size: 68037
+    - path: models/onnx/model_int8_dynamic.onnx
+      hash: md5
+      md5: ef72a18b8c3e479ef286cb1b252c11bf
+      size: 73054
+    - path: models/onnx/model_int8_static.onnx
+      hash: md5
+      md5: 84c4ebce0d90bc14459ba2dfbf7bb0e1
+      size: 80226
+    - path: models/onnx/model_pruned.onnx
+      hash: md5
+      md5: dcc7eeb81c0d5a1ce8ccd0c413ad9ecd
+      size: 82313
+    - path: models/onnx/model_pruned_int8.onnx
+      hash: md5
+      md5: aa17e8b12f1231cf6a2e2d790b1f9d76
+      size: 34763
+    - path: reports/optimization.json
+      hash: md5
+      md5: 3191b853baa04e0c81d9e612811a5a15
+      size: 2788
+  benchmark:
+    cmd: PYTHONPATH=src python -m credit_scoring.optimization.benchmark --label 
+      local && PYTHONPATH=src python -m credit_scoring.optimization.report
+    deps:
+    - path: models/onnx/model.onnx
+      hash: md5
+      md5: 4fd6977392f44bf91b7574ca2a0190b4
+      size: 228234
+    - path: models/onnx/model_int8_dynamic.onnx
+      hash: md5
+      md5: ef72a18b8c3e479ef286cb1b252c11bf
+      size: 73054
+    - path: models/onnx/model_int8_static.onnx
+      hash: md5
+      md5: 84c4ebce0d90bc14459ba2dfbf7bb0e1
+      size: 80226
+    - path: models/onnx/model_pruned.onnx
+      hash: md5
+      md5: dcc7eeb81c0d5a1ce8ccd0c413ad9ecd
+      size: 82313
+    - path: models/onnx/model_pruned_int8.onnx
+      hash: md5
+      md5: aa17e8b12f1231cf6a2e2d790b1f9d76
+      size: 34763
+    - path: src/credit_scoring/optimization/benchmark.py
+      hash: md5
+      md5: 692973afd5caf8c9fcffc5b2b88e9feb
+      size: 11491
+    - path: src/credit_scoring/optimization/report.py
+      hash: md5
+      md5: b843777fd6d7d3e08fa41567ef915fd3
+      size: 15958
+    params:
+      params.yaml:
+        benchmark:
+          batch_sizes:
+          - 1
+          - 32
+          - 256
+          - 1024
+          threads:
+          - 1
+          - 2
+          - 4
+          warmup: 20
+          min_iterations: 50
+          min_seconds: 1.0
+    outs:
+    - path: reports/benchmark/BENCHMARK.md
+      hash: md5
+      md5: b46734f8daa1e225649a6a38bbad5a41
+      size: 13536
+    - path: reports/benchmark/results_local.json
+      hash: md5
+      md5: 39859bdde7274c0477877dd3848c0dc4
+      size: 36328

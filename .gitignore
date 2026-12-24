@@ -1,0 +1,43 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store
+.mplconfig/
+.tools/
+*.egg-info/
+
+# Данные и модели версионируются через DVC
+/data/raw/*
+!/data/raw/.gitkeep
+/data/processed/*
+!/data/processed/.gitkeep
+/data/current/
+/models/*
+!/models/.gitkeep
+
+# MLflow (локальный трекинг). Локальный remote DVC хранится в репозитории,
+# чтобы CI мог выполнить dvc pull без ключей Object Storage.
+mlruns/
+mlartifacts/
+mlflow.db
+
+# Отчеты дрифта генерируются джобой мониторинга
+/reports/drift/*.html
+
+# Секреты и state Terraform
+.env
+*.env
+!*.env.example
+# ID Lockbox-секретов и имена бакетов (не секреты) нужны CI для kustomize
+!deployment/kubernetes/overlays/*/lockbox.env
+secrets.env
+infrastructure/**/.terraform/
+infrastructure/**/*.tfstate
+infrastructure/**/*.tfstate.*
+infrastructure/**/*.tfvars
+!infrastructure/**/*.tfvars.example
+infrastructure/**/backend.hcl
+!infrastructure/**/backend.hcl.example
+infrastructure/**/.terraform.lock.hcl.bak

@@ -1,0 +1,4 @@
+# Окружение для проверки DAG (CI, локально); версии как в Helm-релизе Airflow
+apache-airflow==3.4.1
+apache-airflow-providers-cncf-kubernetes==12.0.0
+pytest==9.2.0

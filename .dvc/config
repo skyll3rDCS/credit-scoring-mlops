@@ -1,0 +1,9 @@
+[core]
+    analytics = false
+    remote = localstore
+['remote "localstore"']
+    url = ../dvc-storage
+['remote "yandex"']
+    url = s3://credit-scoring-dvc-production/dvc
+    endpointurl = https://storage.yandexcloud.net
+    region = ru-central1

@@ -1,0 +1,102 @@
+stages:
+  download:
+    cmd: PYTHONPATH=src python -m credit_scoring.data.load
+    deps:
+      - src/credit_scoring/data/load.py
+    params:
+      - data.raw_filename
+      - data.labeled_batches
+    outs:
+      - data/raw/UCI_Credit_Card.csv
+
+  prepare:
+    cmd: PYTHONPATH=src python -m credit_scoring.data.prepare
+    deps:
+      - src/credit_scoring/data/prepare.py
+      - src/credit_scoring/data/features.py
+      - data/raw/UCI_Credit_Card.csv
+    params:
+      - prepare
+    outs:
+      - data/processed/train.csv
+      - data/processed/test.csv
+
+  train:
+    cmd: PYTHONPATH=src python -m credit_scoring.models.train
+    deps:
+      - src/credit_scoring/models/train.py
+      - src/credit_scoring/models/network.py
+      - src/credit_scoring/models/encoder.py
+      - src/credit_scoring/data/features.py
+      - data/processed/train.csv
+      - data/processed/test.csv
+    params:
+      - train
+    outs:
+      - models/nn/model.pt
+      - models/nn/encoder.json
+    metrics:
+      - reports/train_metrics.json:
+          cache: false
+    plots:
+      - reports/figures/nn_learning_curve.png:
+          cache: false
+
+  export_onnx:
+    cmd: >-
+      PYTHONPATH=src python -m credit_scoring.optimization.export_onnx &&
+      PYTHONPATH=src python -m credit_scoring.optimization.validate_onnx
+    deps:
+      - src/credit_scoring/optimization/export_onnx.py
+      - src/credit_scoring/optimization/validate_onnx.py
+      - src/credit_scoring/optimization/onnx_utils.py
+      - models/nn/model.pt
+      - models/nn/encoder.json
+      - data/processed/test.csv
+    params:
+      - onnx
+    outs:
+      - models/onnx/model.onnx
+    metrics:
+      - reports/onnx_validation.json:
+          cache: false
+
+  optimize:
+    cmd: PYTHONPATH=src python -m credit_scoring.optimization.optimize
+    deps:
+      - src/credit_scoring/optimization/optimize.py
+      - models/onnx/model.onnx
+      - models/nn/model.pt
+      - data/processed/train.csv
+      - data/processed/test.csv
+    params:
+      - optimize
+    outs:
+      - models/onnx/model_int8_dynamic.onnx
+      - models/onnx/model_int8_static.onnx
+      - models/onnx/model_pruned.onnx
+      - models/onnx/model_pruned_int8.onnx
+      - models/nn/model_pruned.pt
+    metrics:
+      - reports/optimization.json:
+          cache: false
+
+  benchmark:
+    cmd: >-
+      PYTHONPATH=src python -m credit_scoring.optimization.benchmark --label local &&
+      PYTHONPATH=src python -m credit_scoring.optimization.report
+    deps:
+      - src/credit_scoring/optimization/benchmark.py
+      - src/credit_scoring/optimization/report.py
+      - models/onnx/model.onnx
+      - models/onnx/model_int8_dynamic.onnx
+      - models/onnx/model_int8_static.onnx
+      - models/onnx/model_pruned.onnx
+      - models/onnx/model_pruned_int8.onnx
+    params:
+      - benchmark
+    outs:
+      - reports/benchmark/results_local.json:
+          cache: false
+      - reports/benchmark/BENCHMARK.md:
+          cache: false
