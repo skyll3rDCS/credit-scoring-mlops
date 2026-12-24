@@ -1,0 +1,10 @@
+title = "credit-scoring"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "password_key в Lockbox задает имя поля, пароль Grafana генерирует Lockbox"
+paths = ['''infrastructure/modules/monitoring/main\.tf''']
+regexTarget = "line"
+regexes = ['''password_key\s*=\s*"admin-password"''']

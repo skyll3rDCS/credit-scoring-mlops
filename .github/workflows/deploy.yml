@@ -1,0 +1,233 @@
+# Переиспользуемая выкладка в окружение: deploy -> monitor -> (rollback | promote).
+#
+# - approval: ручное подтверждение (environment <env>-approval с required reviewers);
+# - deploy: kubectl apply -k оверлея, stable остается на текущем образе, новый
+#   образ уходит в canary; rollout.py: shadow -> веса -> promote с анализом
+#   метрик Istio и автооткатом canary; smoke-тест;
+# - monitor: N минут наблюдения за stable после promote (rollout.py verify);
+# - rollback: если monitor или deploy упали - трафик на stable, rollout undo;
+# - promote-champion: алиас champion в MLflow на выкаченную модель (production).
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      image_tag:
+        type: string
+        required: true
+      strategy:
+        type: string
+        default: canary
+      canary_steps:
+        type: string
+        default: "10,25,50,100"
+      step_seconds:
+        type: number
+        default: 120
+      verify_seconds:
+        type: number
+        default: 600
+      promote_champion:
+        type: boolean
+        default: false
+      require_approval:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: cr.yandex/${{ vars.YC_REGISTRY_ID }}
+  NAMESPACE: credit-scoring
+  PYTHONPATH: src
+
+jobs:
+  approval:
+    if: inputs.require_approval
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}-approval
+    steps:
+      - run: echo "Выкладка ${{ inputs.image_tag }} в ${{ inputs.environment }} подтверждена"
+
+  deploy:
+    needs: approval
+    if: always() && (needs.approval.result == 'success' || needs.approval.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.APP_URL }}
+    outputs:
+      promoted: ${{ steps.rollout.outputs.promoted }}
+      first_deploy: ${{ steps.images.outputs.first_deploy }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - uses: ./.github/actions/k8s-auth
+        with:
+          sa-key: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          folder-id: ${{ vars.YC_FOLDER_ID }}
+          cluster-id: ${{ vars.YC_CLUSTER_ID }}
+      - uses: imranismail/setup-kustomize@2ba527d4d055ab63514ba50a99456fc35684947f # v2
+        with:
+          kustomize-version: "5.5.0"
+
+      - name: Set images
+        id: images
+        working-directory: deployment/kubernetes/overlays/${{ inputs.environment }}
+        run: |
+          new_api="$REGISTRY/credit-scoring-api:${{ inputs.image_tag }}"
+          current=$(kubectl -n "$NAMESPACE" get deployment credit-scoring-api \
+            -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].image}' 2>/dev/null || true)
+          if [ -z "$current" ]; then
+            stable="$new_api"; echo "first_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            stable="$current"; echo "first_deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+          # stable не меняется при apply: новый образ API получает только canary,
+          # stable переключит rollout.py после анализа метрик
+          kustomize edit set image \
+            "credit-scoring-api=$stable" \
+            "credit-scoring-api-canary=$new_api" \
+            "credit-scoring-frontend=$REGISTRY/credit-scoring-frontend:${{ inputs.image_tag }}" \
+            "credit-scoring-trainer=$REGISTRY/credit-scoring-trainer:${{ inputs.image_tag }}"
+          echo "new_api=$new_api" >> "$GITHUB_OUTPUT"
+          echo "stable=$stable, canary=$new_api" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Diff
+        run: kubectl diff -k "deployment/kubernetes/overlays/${{ inputs.environment }}" || true
+
+      - name: Apply manifests
+        run: |
+          kubectl apply -k "deployment/kubernetes/overlays/${{ inputs.environment }}"
+          kubectl -n "$NAMESPACE" rollout status deployment/credit-scoring-frontend --timeout=300s
+          kubectl -n "$NAMESPACE" rollout status deployment/redis --timeout=180s
+          kubectl -n mlops rollout status deployment/mlflow --timeout=300s
+
+      - name: Port-forward Prometheus
+        run: |
+          kubectl -n monitoring port-forward svc/kps-prometheus 9090:9090 >/dev/null 2>&1 &
+          sleep 3
+
+      - name: Progressive rollout (${{ inputs.strategy }})
+        id: rollout
+        run: |
+          if [ "${{ steps.images.outputs.first_deploy }}" = "true" ]; then
+            kubectl -n "$NAMESPACE" rollout status deployment/credit-scoring-api --timeout=600s
+          else
+            python -m credit_scoring.deploy.rollout \
+              --namespace "$NAMESPACE" --prometheus-url http://localhost:9090 \
+              start --image "${{ steps.images.outputs.new_api }}" \
+              --strategy "${{ inputs.strategy }}" \
+              --steps "${{ inputs.canary_steps }}" \
+              --step-seconds "${{ inputs.step_seconds }}"
+          fi
+          echo "promoted=true" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test
+        run: |
+          kubectl -n "$NAMESPACE" port-forward svc/credit-scoring-api 8000:8000 >/dev/null 2>&1 &
+          sleep 3
+          python scripts/smoke_test.py --url http://localhost:8000 --wait 120
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: rollout-${{ inputs.environment }}
+          path: reports/rollout/
+          if-no-files-found: ignore
+
+  monitor:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - uses: ./.github/actions/k8s-auth
+        with:
+          sa-key: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          folder-id: ${{ vars.YC_FOLDER_ID }}
+          cluster-id: ${{ vars.YC_CLUSTER_ID }}
+      - name: Post-deploy verification
+        run: |
+          kubectl -n monitoring port-forward svc/kps-prometheus 9090:9090 >/dev/null 2>&1 &
+          sleep 3
+          python -m credit_scoring.deploy.rollout \
+            --namespace "$NAMESPACE" --prometheus-url http://localhost:9090 \
+            verify --duration "${{ inputs.verify_seconds }}" --interval 60
+      - name: Firing alerts
+        if: always()
+        run: |
+          curl -s 'http://localhost:9090/api/v1/alerts' | python -c '
+          import json, sys
+          alerts = [a for a in json.load(sys.stdin)["data"]["alerts"]
+                    if a["state"] == "firing" and a["labels"].get("alertname", "").startswith("Credit")]
+          for a in alerts:
+              print(f"::warning::{a[\"labels\"][\"alertname\"]}: {a[\"annotations\"].get(\"summary\", \"\")}")
+          '
+
+  rollback:
+    needs: [deploy, monitor]
+    if: always() && (needs.deploy.result == 'failure' || needs.monitor.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - uses: ./.github/actions/k8s-auth
+        with:
+          sa-key: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          folder-id: ${{ vars.YC_FOLDER_ID }}
+          cluster-id: ${{ vars.YC_CLUSTER_ID }}
+      - name: Automatic rollback
+        run: |
+          # stable откатывается, только если новый образ успели продвинуть в stable
+          undo=""
+          if [ "${{ needs.deploy.outputs.promoted }}" = "true" ] && \
+             [ "${{ needs.deploy.outputs.first_deploy }}" != "true" ]; then
+            undo="--undo-stable"
+          fi
+          python -m credit_scoring.deploy.rollout --namespace "$NAMESPACE" rollback $undo
+          echo "### Автооткат ${{ inputs.environment }} выполнен ($undo)" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+  promote-champion:
+    needs: [deploy, monitor]
+    if: inputs.promote_champion && needs.monitor.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - uses: ./.github/actions/k8s-auth
+        with:
+          sa-key: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          folder-id: ${{ vars.YC_FOLDER_ID }}
+          cluster-id: ${{ vars.YC_CLUSTER_ID }}
+      - name: MLflow champion -> выкаченная модель
+        run: |
+          kubectl -n mlops port-forward svc/mlflow 5000:5000 >/dev/null 2>&1 &
+          kubectl -n "$NAMESPACE" port-forward svc/credit-scoring-api 8000:8000 >/dev/null 2>&1 &
+          sleep 3
+          python -m credit_scoring.deploy.promote --mlflow-url http://localhost:5000 \
+            --api-url http://localhost:8000 | tee -a "$GITHUB_STEP_SUMMARY"

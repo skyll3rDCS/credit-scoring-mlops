@@ -1,0 +1,55 @@
+# Ручной откат (runbook: CreditApiHighErrorRate, CreditCanaryHighErrorRate и др.).
+# Трафик -> stable, canary = 0; при undo_stable - kubectl rollout undo stable.
+name: rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [production, staging]
+        required: true
+      undo_stable:
+        description: Откатить stable на предыдущую ревизию Deployment
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - uses: ./.github/actions/k8s-auth
+        with:
+          sa-key: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          folder-id: ${{ vars.YC_FOLDER_ID }}
+          cluster-id: ${{ vars.YC_CLUSTER_ID }}
+      - name: Rollback
+        run: |
+          python -m credit_scoring.deploy.rollout --namespace credit-scoring rollback \
+            ${{ inputs.undo_stable && '--undo-stable' || '' }}
+      - name: Smoke test
+        run: |
+          kubectl -n credit-scoring port-forward svc/credit-scoring-api 8000:8000 >/dev/null 2>&1 &
+          sleep 3
+          python scripts/smoke_test.py --url http://localhost:8000 --wait 120
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: rollback-${{ inputs.environment }}
+          path: reports/rollout/
+          if-no-files-found: ignore

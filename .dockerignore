@@ -1,0 +1,28 @@
+# Модели и данные попадают в образ только через dvc pull, а не из рабочей копии
+.git
+.venv
+.tools
+.mplconfig
+.pytest_cache
+**/__pycache__
+data/raw/*
+data/processed/*
+data/current
+models
+mlruns
+mlartifacts
+mlflow.db
+reports/*
+# эталонные метрики модели нужны джобе дрифта (concept drift = падение AUC от эталона)
+!reports/train_metrics.json
+notebooks
+infrastructure
+deployment/kubernetes
+monitoring
+airflow
+docs
+.github
+.dvc/cache
+.dvc/tmp
+*.md
+!README.md

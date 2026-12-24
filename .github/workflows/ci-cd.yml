@@ -1,0 +1,307 @@
+# Основной пайплайн: build -> test -> deploy -> monitor.
+#
+#   lint-test ─┐
+#   security  ─┼─> build (api / frontend / trainer, trivy до push) ─> staging ─> production
+#   validate  ─┘                                                     (canary + monitor + автооткат)
+#
+# PR: проверки и сборка без публикации. main: публикация образов, выкладка в
+# staging, затем в production (environment production требует подтверждения).
+name: ci-cd
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["docs/**", "**/*.md", "infrastructure/**"]
+  pull_request:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+    inputs:
+      production_strategy:
+        description: Стратегия выкладки в production
+        type: choice
+        options: [canary, blue-green]
+        default: canary
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.11"
+  REGISTRY: cr.yandex/${{ vars.YC_REGISTRY_ID }}
+
+jobs:
+  lint-test:
+    name: lint + unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/*.txt
+      - name: Install dependencies
+        run: pip install -r requirements/dev.txt
+      - name: DVC pull (модели и test.csv для pytest)
+        run: |
+          dvc config --local core.no_scm true
+          dvc pull --remote localstore
+      - name: black / flake8
+        run: |
+          black --check src tests scripts airflow loadtest
+          flake8 src tests scripts airflow loadtest
+      - name: Generated configs are up to date
+        run: |
+          python scripts/build_dashboards.py --check
+          python scripts/render_prometheus_rules.py --check
+      - name: pytest
+        env:
+          PYTHONPATH: src
+        run: pytest --junitxml=reports/junit.xml --cov=credit_scoring --cov-report=xml:reports/coverage.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: test-reports
+          path: reports/*.xml
+
+  security:
+    name: security scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - name: gitleaks (секреты в истории)
+        # gitleaks-action сканирует диапазон before^..HEAD. У первого коммита
+        # родителя нет, и шаг падает даже когда утечек нет.
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz | tar xz gitleaks
+          ./gitleaks detect --source . --redact --exit-code 1
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: bandit (SAST)
+        run: |
+          pip install bandit==1.9.4 pip-audit==2.10.1
+          bandit -r src scripts airflow -ll -f txt
+      - name: pip-audit (уязвимые зависимости)
+        run: |
+          pip-audit -r requirements/api.txt --strict
+          # matplotlib тянет pillow 13.0.0. CVE-2026-137940 закрывается в 13.1.0
+          # (релиз 2027-01-02). Код не вызывает ImageMath и не читает TIFF.
+          pip-audit -r requirements/train.txt --ignore-vuln CVE-2026-137940
+      - name: hadolint (Dockerfile)
+        run: |
+          for file in deployment/docker/*/Dockerfile; do
+            docker run --rm -i -v "$PWD/.hadolint.yaml:/.config/hadolint.yaml:ro" \
+              hadolint/hadolint:v2.14.0 < "$file"
+          done
+      - name: trivy fs (зависимости и секреты)
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          # v0.33.1 по умолчанию ставит Trivy v0.65.0, архив этой версии с GitHub уже снят.
+          version: v0.77.0
+          scan-type: fs
+          scanners: vuln,secret
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-fs.sarif
+      - name: checkov (Terraform, Kubernetes, Dockerfile)
+        uses: bridgecrewio/checkov-action@172e92467db810283fc976574dcdd08a704bc432 # v12
+        with:
+          config_file: .checkov.yaml
+          output_format: cli,sarif
+          output_file_path: console,checkov.sarif
+      - uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        if: always()
+        with:
+          sarif_file: .
+          category: security-scans
+
+  validate:
+    name: manifests + DAG
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
+        with:
+          version: v1.32.2
+      - name: kustomize build + kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz
+          for overlay in production staging local; do
+            kubectl kustomize "deployment/kubernetes/overlays/$overlay" > "rendered-$overlay.yaml"
+            ./kubeconform -strict -summary -kubernetes-version 1.32.0 \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              "rendered-$overlay.yaml"
+          done
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/airflow.txt
+      - name: Airflow DAG integrity
+        run: |
+          pip install -r requirements/airflow.txt
+          export AIRFLOW_HOME="$RUNNER_TEMP/airflow"
+          pytest -q airflow/tests
+
+  build:
+    name: build ${{ matrix.component }}
+    needs: [lint-test, security, validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      # Иначе падение одного образа отменяет сканирование двух остальных.
+      fail-fast: false
+      matrix:
+        component: [api, frontend, trainer]
+    env:
+      # Без YC_REGISTRY_ID тег cr.yandex//... невалиден, а сборка и Trivy должны идти и без облака.
+      IMAGE: ${{ vars.YC_REGISTRY_ID != '' && format('cr.yandex/{0}/credit-scoring-{1}', vars.YC_REGISTRY_ID, matrix.component) || format('credit-scoring-{0}', matrix.component) }}
+      PUBLISH: ${{ github.event_name != 'pull_request' && secrets.YC_SA_JSON_CREDENTIALS != '' && vars.YC_REGISTRY_ID != '' }}
+      DVC_REMOTE: ${{ secrets.DVC_AWS_ACCESS_KEY_ID != '' && 'yandex' || 'localstore' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Login to Yandex Container Registry
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: cr.yandex
+          username: json_key
+          password: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+      - id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+      - name: DVC credentials (секрет BuildKit, в слои не попадает)
+        run: |
+          umask 077
+          printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' \
+            "${{ secrets.DVC_AWS_ACCESS_KEY_ID }}" "${{ secrets.DVC_AWS_SECRET_ACCESS_KEY }}" \
+            > "$RUNNER_TEMP/aws_credentials"
+      - name: Build (load для сканирования)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deployment/docker/${{ matrix.component }}/Dockerfile
+          build-args: |
+            DVC_REMOTE=${{ env.DVC_REMOTE }}
+            APP_VERSION=${{ steps.meta.outputs.version }}
+            VCS_REF=${{ github.sha }}
+          secret-files: |
+            aws_credentials=${{ runner.temp }}/aws_credentials
+          load: true
+          tags: ${{ env.IMAGE }}:scan
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+      - name: trivy image (CRITICAL блокирует публикацию)
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          version: v0.77.0
+          image-ref: ${{ env.IMAGE }}:scan
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+      - name: SBOM
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          version: v0.77.0
+          image-ref: ${{ env.IMAGE }}:scan
+          format: cyclonedx
+          output: sbom-${{ matrix.component }}.json
+          skip-setup-trivy: true
+      - name: Push
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deployment/docker/${{ matrix.component }}/Dockerfile
+          build-args: |
+            DVC_REMOTE=${{ env.DVC_REMOTE }}
+            APP_VERSION=${{ steps.meta.outputs.version }}
+            VCS_REF=${{ github.sha }}
+          secret-files: |
+            aws_credentials=${{ runner.temp }}/aws_credentials
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          provenance: mode=max
+          sbom: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sbom-${{ matrix.component }}
+          path: sbom-${{ matrix.component }}.json
+
+  # secrets нельзя читать в if у job с uses, поэтому наличие ключа проверяет отдельный job.
+  cloud-credentials:
+    name: cloud credentials
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          YC_SA_JSON_CREDENTIALS: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+        run: |
+          if [ -n "$YC_SA_JSON_CREDENTIALS" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Секрет YC_SA_JSON_CREDENTIALS не задан, выкладка пропущена."
+          fi
+
+  deploy-staging:
+    name: staging
+    needs: [build, cloud-credentials]
+    if: needs.cloud-credentials.outputs.ready == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+      image_tag: ${{ github.sha }}
+      strategy: canary
+      canary_steps: "50,100"
+      step_seconds: 60
+      verify_seconds: 300
+    secrets: inherit
+
+  deploy-production:
+    name: production
+    needs: deploy-staging
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production
+      image_tag: ${{ github.sha }}
+      strategy: ${{ inputs.production_strategy || vars.PRODUCTION_STRATEGY || 'canary' }}
+      canary_steps: "10,25,50,100"
+      step_seconds: 180
+      verify_seconds: 900
+      promote_champion: true
+      require_approval: true
+    secrets: inherit

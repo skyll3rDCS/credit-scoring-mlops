@@ -1,0 +1,121 @@
+# Релиз переобученной модели. Запускается Airflow (repository_dispatch
+# "retrain-release") после успешного quality gate или вручную по run_id.
+#
+# dvc.lock и params.yaml из s3://<reports>/runs/<run_id>/ -> проверки -> PR
+# retrain/<run_id>. После merge ci-cd собирает образ с новой моделью (dvc pull
+# по хешам из dvc.lock) и выкатывает его canary с автооткатом; после
+# мониторинга production алиас champion в MLflow переходит на эту версию.
+name: retrain-release
+
+on:
+  repository_dispatch:
+    types: [retrain-release]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: ID запуска переобучения (каталог runs/<run_id> в бакете reports)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retrain-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    env:
+      RUN_ID: ${{ github.event.client_payload.run_id || inputs.run_id }}
+      RUNS_URI: s3://${{ vars.PRODUCTION_REPORTS_BUCKET }}/runs
+      AWS_ACCESS_KEY_ID: ${{ secrets.DVC_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.DVC_AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ru-central1
+      AWS_ENDPOINT_URL_S3: https://storage.yandexcloud.net
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Validate run id
+        run: |
+          [[ "$RUN_ID" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "некорректный run_id: $RUN_ID"; exit 1; }
+      - name: Download retraining artifacts
+        run: |
+          mkdir -p .release
+          for file in dvc.lock params.yaml result.json quality_gate.json train_metrics.json; do
+            aws s3 cp "$RUNS_URI/$RUN_ID/$file" ".release/$file"
+          done
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - name: Check gate and params
+        run: |
+          pip install pyyaml==6.0.3
+          python - <<'EOF'
+          import json, yaml
+          result = json.load(open(".release/result.json"))
+          gate = json.load(open(".release/quality_gate.json"))
+          assert result["gate_passed"] and gate["passed"], "quality gate не пройден"
+          new = yaml.safe_load(open(".release/params.yaml"))
+          old = yaml.safe_load(open("params.yaml"))
+          # переобучение может менять только список размеченных батчей
+          new_data, old_data = new.pop("data"), old.pop("data")
+          new_data.pop("labeled_batches", None); old_data.pop("labeled_batches", None)
+          assert new == old and new_data == old_data, "params.yaml изменен сверх labeled_batches"
+          print("OK", result["model_version"], gate["metrics"]["roc_auc"])
+          EOF
+      - name: Apply dvc.lock / params.yaml
+        run: |
+          cp .release/dvc.lock dvc.lock
+          cp .release/params.yaml params.yaml
+          cp .release/train_metrics.json reports/train_metrics.json
+      - name: Models exist in DVC remote
+        run: |
+          pip install "dvc[s3]==3.67.1"
+          dvc config --local core.no_scm true
+          dvc pull --remote yandex models/onnx/model.onnx models/onnx/model_pruned_int8.onnx
+      - name: PR body
+        id: body
+        run: |
+          python - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json
+          result = json.load(open(".release/result.json"))
+          gate = json.load(open(".release/quality_gate.json"))
+          champion = result.get("champion") or {}
+          lines = [
+              f"Переобучение `{result['run_id']}`, причины: `{', '.join(result['reasons'])}`.",
+              "",
+              f"- model_version: `{result['model_version']}`",
+              f"- ROC-AUC кандидата: **{gate['metrics']['roc_auc']:.4f}**"
+              f" (champion: {champion.get('roc_auc', 'нет')})",
+              f"- новые батчи разметки: {result.get('labeled_batches_added') or 'нет'}",
+              "",
+              "| проверка quality gate | итог | детали |",
+              "|---|---|---|",
+          ]
+          lines += [f"| {c['check']} | {'OK' if c['passed'] else 'FAIL'} | {c['detail']} |"
+                    for c in gate["checks"]]
+          lines += ["", "После merge ci-cd соберет образ и выкатит его canary с автооткатом."]
+          print("text<<EOF_BODY\n" + "\n".join(lines) + "\nEOF_BODY")
+          EOF
+      - name: Create pull request
+        id: pr
+        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
+        with:
+          # PR от GITHUB_TOKEN не запускает workflow, поэтому токен бота
+          token: ${{ secrets.RELEASE_BOT_TOKEN }}
+          branch: retrain/${{ env.RUN_ID }}
+          commit-message: "model: retrain ${{ env.RUN_ID }}"
+          title: "Retrain ${{ env.RUN_ID }}: ${{ github.event.client_payload.model_version || 'new model' }}"
+          body: ${{ steps.body.outputs.text }}
+          labels: retraining
+          add-paths: |
+            dvc.lock
+            params.yaml
+            reports/train_metrics.json
+      - name: Auto-merge
+        if: vars.RETRAIN_AUTOMERGE == 'true' && steps.pr.outputs.pull-request-number
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
+        run: gh pr merge --auto --squash "${{ steps.pr.outputs.pull-request-number }}"

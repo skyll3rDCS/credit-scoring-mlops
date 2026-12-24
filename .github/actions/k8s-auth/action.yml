@@ -1,0 +1,35 @@
+name: k8s-auth
+description: yc CLI + kubeconfig кластера Managed Kubernetes (сервисный аккаунт CI)
+
+inputs:
+  sa-key:
+    description: Авторизованный ключ SA ci (JSON)
+    required: true
+  folder-id:
+    required: true
+  cluster-id:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
+      with:
+        version: v1.32.2
+    - name: Install yc CLI
+      shell: bash
+      run: |
+        curl -sSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -i "$HOME/yc" -n
+        echo "$HOME/yc/bin" >> "$GITHUB_PATH"
+    - name: Authenticate and get kubeconfig
+      shell: bash
+      env:
+        YC_SA_KEY: ${{ inputs.sa-key }}
+      run: |
+        umask 077
+        printf '%s' "$YC_SA_KEY" > "$RUNNER_TEMP/yc-key.json"
+        yc config set service-account-key "$RUNNER_TEMP/yc-key.json"
+        yc config set folder-id "${{ inputs.folder-id }}"
+        rm -f "$RUNNER_TEMP/yc-key.json"
+        yc managed-kubernetes cluster get-credentials "${{ inputs.cluster-id }}" --external --force
+        kubectl version

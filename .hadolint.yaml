@@ -1,0 +1,8 @@
+failure-threshold: warning
+ignored:
+  # версии apt-пакетов в slim-образах не фиксируем: обновления безопасности
+  # приходят вместе с базовым образом, который закреплен по тегу
+  - DL3008
+trustedRegistries:
+  - docker.io
+  - cr.yandex

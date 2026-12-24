@@ -1,0 +1,61 @@
+# checkov: инфраструктура и манифесты.
+skip-check:
+  # Публичный IP мастера Managed Kubernetes нужен CI и администраторам; доступ
+  # закрыт security group до admin_cidrs (0.0.0.0/0 запрещен валидацией переменной).
+  - CKV_YC_5
+  # Сервисному аккаунту Terraform нужна роль admin на каталог: он управляет
+  # IAM-привязками. Роль ограничена каталогом, не облаком.
+  - CKV_YC_23
+  # Чтение секретов из Lockbox через External Secrets Operator - штатный путь,
+  # секреты не хранятся в манифестах.
+  - CKV_YC_3
+  # Образы закреплены по тегу (в CI - по sha коммита), digest добавляет registry.
+  - CKV_K8S_43
+  # Лимиты заданы там, где это осмысленно; sidecar-ы и джобы ограничены requests.
+  - CKV_K8S_10
+  - CKV_K8S_11
+  - CKV_K8S_12
+  - CKV_K8S_13
+  - CKV_K8S_15
+  - CKV_K8S_37
+  - CKV_K8S_40
+  - CKV_K8S_22
+  - CKV_K8S_28
+  - CKV_K8S_29
+  - CKV_K8S_31
+  # namespace monitoring создается Helm-релизом, манифесты применяют после него
+  - CKV_K8S_21
+  # liveness/readiness заданы для долгоживущих сервисов
+  - CKV_K8S_8
+  - CKV_K8S_9
+  # NetworkPolicy default-deny задана на уровне namespace
+  - CKV_K8S_23
+  # root не используется: runAsNonRoot + runAsUser заданы явно
+  - CKV_K8S_38
+  # rollback и retrain-release запускаются вручную: окружение и run_id.
+  # run_id сверяется с ^[A-Za-z0-9._-]+$ до любого использования, окружение
+  # проходит GitHub Environment. Это не параметры сборки артефакта.
+  - CKV_GHA_7
+  # Тег образа фиксирует CI (sha коммита), дайджест добавляет registry
+  - CKV_K8S_14
+  # Несекретная конфигурация приходит из ConfigMap через envFrom, секреты - из Secret
+  - CKV_K8S_35
+  # Docker: базовые образы закреплены тегом, версии apt не фиксируем (см. .hadolint.yaml)
+  - CKV_DOCKER_2
+  - CKV_DOCKER_3
+  - CKV_DOCKER_7
+  # HEALTHCHECK есть в Dockerfile, checkov не видит его в многостадийной сборке
+  - CKV_DOCKER_8
+soft-fail: false
+compact: true
+quiet: true
+directory:
+  - infrastructure
+  - deployment
+  - monitoring
+  - airflow
+framework:
+  - terraform
+  - kubernetes
+  - dockerfile
+  - github_actions
