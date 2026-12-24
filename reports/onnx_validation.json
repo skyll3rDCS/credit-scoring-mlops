@@ -1,0 +1,90 @@
+{
+  "onnx_path": "/Users/andreygavrilov/Documents/Учеба/sf/automl2_sem3/models/onnx/model.onnx",
+  "checkpoint_path": "/Users/andreygavrilov/Documents/Учеба/sf/automl2_sem3/models/nn/model.pt",
+  "rows_compared": 6000,
+  "atol": 1e-05,
+  "rtol": 0.0001,
+  "max_abs_diff": 1.1920928955078125e-07,
+  "mean_abs_diff": 2.451955083415669e-08,
+  "class_agreement": 1.0,
+  "pytorch_metrics": {
+    "roc_auc": 0.7766689818581338,
+    "precision": 0.6513409961685823,
+    "recall": 0.38432554634513943,
+    "f1": 0.4834123222748815
+  },
+  "onnx_metrics": {
+    "roc_auc": 0.776668901226901,
+    "precision": 0.6513409961685823,
+    "recall": 0.38432554634513943,
+    "f1": 0.4834123222748815
+  },
+  "checks": [
+    {
+      "check": "onnx_checker",
+      "passed": true,
+      "detail": "opset=18"
+    },
+    {
+      "check": "input_name",
+      "passed": true,
+      "detail": "['features']"
+    },
+    {
+      "check": "output_name",
+      "passed": true,
+      "detail": "['probability']"
+    },
+    {
+      "check": "input_float32",
+      "passed": true,
+      "detail": "FLOAT"
+    },
+    {
+      "check": "dynamic_batch",
+      "passed": true,
+      "detail": "dim0=batch"
+    },
+    {
+      "check": "metadata",
+      "passed": true,
+      "detail": "model_version=nn-20261213-7cd75bbb, n_features=43"
+    },
+    {
+      "check": "numerical_allclose",
+      "passed": true,
+      "detail": "max_abs_diff=1.19e-07, mean_abs_diff=2.45e-08"
+    },
+    {
+      "check": "class_agreement",
+      "passed": true,
+      "detail": "agreement=1.000000"
+    },
+    {
+      "check": "roc_auc_equal",
+      "passed": true,
+      "detail": "|delta|=8.06e-08"
+    },
+    {
+      "check": "edge_single_row",
+      "passed": true,
+      "detail": "shape=(1,), max_abs_diff=5.96e-08"
+    },
+    {
+      "check": "edge_zeros",
+      "passed": true,
+      "detail": "shape=(3,), max_abs_diff=0.00e+00"
+    },
+    {
+      "check": "edge_extreme",
+      "passed": true,
+      "detail": "shape=(2,), max_abs_diff=4.60e-10"
+    },
+    {
+      "check": "edge_odd_batch",
+      "passed": true,
+      "detail": "shape=(7,), max_abs_diff=2.98e-08"
+    }
+  ],
+  "passed": true
+}
