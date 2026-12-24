@@ -1,0 +1,176 @@
+fullnameOverride: kps
+
+crds:
+  enabled: true
+
+# Control plane управляется Yandex Cloud, его компоненты недоступны для скрейпа.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+defaultRules:
+  create: true
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeScheduler: false
+    kubeProxy: false
+
+prometheus:
+  prometheusSpec:
+    replicas: ${prometheus_replicas}
+    retention: ${prometheus_retention}
+    retentionSize: "${prometheus_storage}B"
+    externalLabels:
+      environment: ${environment}
+    # Подхватываем ServiceMonitor/PodMonitor/PrometheusRule из всех namespace,
+    # а не только с метками релиза.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    enableRemoteWriteReceiver: false
+    resources:
+      requests:
+        cpu: 500m
+        memory: 2Gi
+      limits:
+        memory: 4Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: yc-network-ssd
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: ${prometheus_storage}
+    nodeSelector:
+      node-group: system
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      fsGroup: 2000
+
+alertmanager:
+  alertmanagerSpec:
+    replicas: 2
+    # Секрет с URL вебхуков и токеном Telegram синхронизируется из Lockbox.
+    secrets:
+      - alertmanager-receivers
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: yc-network-ssd
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 2Gi
+    nodeSelector:
+      node-group: system
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: telegram-warning
+      group_by: ["alertname", "namespace", "service"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - receiver: "null"
+          matchers: ['alertname = "Watchdog"']
+        - receiver: oncall-critical
+          matchers: ['severity = "critical"']
+          continue: true
+        - receiver: telegram-warning
+          matchers: ['severity =~ "warning|critical"']
+        - receiver: ml-team
+          matchers: ['team = "ml"']
+    inhibit_rules:
+      - source_matchers: ['severity = "critical"']
+        target_matchers: ['severity = "warning"']
+        equal: ["alertname", "namespace"]
+    receivers:
+      - name: "null"
+      - name: oncall-critical
+        webhook_configs:
+          - url_file: /etc/alertmanager/secrets/alertmanager-receivers/oncall-webhook-url
+            send_resolved: true
+      - name: telegram-warning
+        telegram_configs:
+          - bot_token_file: /etc/alertmanager/secrets/alertmanager-receivers/telegram-bot-token
+            chat_id: ${telegram_chat_id}
+            parse_mode: HTML
+            send_resolved: true
+      - name: ml-team
+        webhook_configs:
+          - url_file: /etc/alertmanager/secrets/alertmanager-receivers/ml-team-webhook-url
+            send_resolved: true
+    templates:
+      - /etc/alertmanager/config/*.tmpl
+
+grafana:
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  defaultDashboardsTimezone: Europe/Moscow
+  persistence:
+    enabled: true
+    storageClassName: yc-network-ssd
+    size: 5Gi
+  nodeSelector:
+    node-group: system
+  grafana.ini:
+    server:
+      root_url: https://${grafana_host}
+    auth.anonymous:
+      enabled: false
+    users:
+      allow_sign_up: false
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+    datasources:
+      enabled: true
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: ${loki_url}
+      jsonData:
+        maxLines: 5000
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    annotations:
+      nginx.ingress.kubernetes.io/whitelist-source-range: "${grafana_allowed_cidrs}"
+    hosts:
+      - ${grafana_host}
+    tls:
+      - secretName: grafana-tls
+        hosts:
+          - ${grafana_host}
+
+prometheus-node-exporter:
+  tolerations:
+    - operator: Exists
+
+kube-state-metrics:
+  nodeSelector:
+    node-group: system

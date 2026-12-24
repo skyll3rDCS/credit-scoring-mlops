@@ -1,0 +1,22 @@
+serviceMonitor:
+  enabled: true
+  honorLabels: true
+  namespace: monitoring
+
+persistentVolume:
+  enabled: true
+  size: 1Gi
+  storageClass: yc-network-ssd
+
+extraArgs:
+  - --persistence.interval=5m
+
+nodeSelector:
+  node-group: system
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 32Mi
+  limits:
+    memory: 128Mi

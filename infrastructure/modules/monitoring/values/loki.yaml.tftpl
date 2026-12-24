@@ -1,0 +1,104 @@
+deploymentMode: SingleBinary
+
+loki:
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  schemaConfig:
+    configs:
+      - from: "2026-01-01"
+        store: tsdb
+        object_store: s3
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  storage:
+    type: s3
+    bucketNames:
+      chunks: ${bucket}
+      ruler: ${bucket}
+      admin: ${bucket}
+    s3:
+      endpoint: https://storage.yandexcloud.net
+      region: ru-central1
+      # Значения подставляются из переменных окружения (секрет loki-s3 из Lockbox).
+      accessKeyId: $${AWS_ACCESS_KEY_ID}
+      secretAccessKey: $${AWS_SECRET_ACCESS_KEY}
+      s3ForcePathStyle: true
+  limits_config:
+    retention_period: ${retention_period}
+    ingestion_rate_mb: 16
+    ingestion_burst_size_mb: 32
+    max_query_lookback: ${retention_period}
+    allow_structured_metadata: true
+  compactor:
+    retention_enabled: true
+    delete_request_store: s3
+  # Алерты по логам: правила из ConfigMap с меткой loki_rule (см. monitoring/loki/rules).
+  rulerConfig:
+    alertmanager_url: ${alertmanager_url}
+    enable_alertmanager_v2: true
+    enable_api: true
+    storage:
+      type: local
+      local:
+        directory: /rules
+    rule_path: /tmp/loki-rules-scratch
+    remote_write:
+      enabled: false
+
+singleBinary:
+  replicas: ${replicas}
+  extraArgs:
+    - -config.expand-env=true
+  extraEnvFrom:
+    - secretRef:
+        name: loki-s3
+  persistence:
+    enabled: true
+    storageClass: yc-network-ssd
+    size: 20Gi
+  nodeSelector:
+    node-group: system
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+
+sidecar:
+  rules:
+    enabled: true
+    label: loki_rule
+    labelValue: "1"
+    folder: /rules/fake
+    searchNamespace: ALL
+
+gateway:
+  enabled: true
+  replicas: 1
+
+monitoring:
+  serviceMonitor:
+    enabled: true
+  selfMonitoring:
+    enabled: false
+  lokiCanary:
+    enabled: false
+
+test:
+  enabled: false
+
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+
+backend:
+  replicas: 0
+read:
+  replicas: 0
+write:
+  replicas: 0

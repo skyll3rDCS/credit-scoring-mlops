@@ -1,0 +1,7 @@
+cloud_id         = "b1gxxxxxxxxxxxxxxxxx"
+folder_id        = "b1gyyyyyyyyyyyyyyyyy"
+bucket_prefix    = "credit-scoring-<suffix>"
+domain           = "credit.example.ru"
+admin_cidrs      = ["203.0.113.0/24"]
+telegram_chat_id = -1001234567890
+git_repository_url = "https://github.com/OWNER/credit-scoring.git"

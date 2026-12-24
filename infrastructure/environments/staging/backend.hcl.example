@@ -1,0 +1,10 @@
+# cp backend.hcl.example backend.hcl && terraform init -backend-config=backend.hcl
+# Ключи берутся из Lockbox-секрета credit-scoring-terraform-s3:
+#   eval "$(../../scripts/backend-env.sh)"
+bucket         = "credit-scoring-tfstate-<suffix>"
+key            = "staging/terraform.tfstate"
+dynamodb_table = "tfstate-lock"
+endpoints = {
+  s3       = "https://storage.yandexcloud.net"
+  dynamodb = "https://docapi.serverless.yandexcloud.net/ru-central1/b1gxxxxxxxx/etnxxxxxxxx"
+}

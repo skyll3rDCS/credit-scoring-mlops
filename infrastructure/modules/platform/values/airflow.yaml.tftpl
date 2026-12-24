@@ -1,0 +1,41 @@
+# Официальный чарт apache-airflow. Метаданные - во встроенном PostgreSQL;
+# для продакшена его стоит заменить на Managed PostgreSQL (data.metadataSecretName).
+airflowVersion: "${airflow_version}"
+defaultAirflowTag: "${airflow_version}"
+executor: KubernetesExecutor
+
+# helm-хуки мешают terraform helm_release дождаться готовности релиза
+createUserJob:
+  useHelmHooks: false
+  applyCustomEnv: false
+migrateDatabaseJob:
+  useHelmHooks: false
+  applyCustomEnv: false
+
+dags:
+  persistence:
+    enabled: false
+  gitSync:
+    enabled: true
+    repo: ${dags_repo}
+    branch: ${dags_branch}
+    subPath: airflow/dags
+
+config:
+  core:
+    load_examples: "False"
+    dags_are_paused_at_creation: "False"
+  scheduler:
+    min_file_process_interval: "60"
+
+env:
+  - name: CREDIT_MLOPS_NAMESPACE
+    value: mlops
+  - name: CREDIT_PUSHGATEWAY_URL
+    value: http://pushgateway-prometheus-pushgateway.monitoring.svc.cluster.local:9091
+
+nodeSelector:
+  node-group: system
+
+postgresql:
+  enabled: true

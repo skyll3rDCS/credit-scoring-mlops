@@ -1,0 +1,30 @@
+pilot:
+  cni:
+    enabled: true
+  autoscaleEnabled: true
+  autoscaleMin: 1
+  autoscaleMax: 3
+  nodeSelector:
+    node-group: system
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+
+meshConfig:
+  enablePrometheusMerge: true
+  accessLogFile: /dev/stdout
+  accessLogEncoding: JSON
+  defaultConfig:
+    holdApplicationUntilProxyStarts: true
+  outboundTrafficPolicy:
+    mode: ALLOW_ANY
+
+global:
+  proxy:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi

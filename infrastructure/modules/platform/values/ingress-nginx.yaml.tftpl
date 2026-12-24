@@ -1,0 +1,46 @@
+controller:
+  replicaCount: ${replicas}
+  ingressClassResource:
+    name: nginx
+    default: true
+  config:
+    use-forwarded-headers: "true"
+    enable-real-ip: "true"
+    server-tokens: "false"
+    ssl-protocols: "TLSv1.2 TLSv1.3"
+    log-format-escape-json: "true"
+    log-format-upstream: '{"time":"$time_iso8601","remote_addr":"$remote_addr","request_id":"$req_id","method":"$request_method","uri":"$uri","status":$status,"request_time":$request_time,"upstream":"$upstream_addr","upstream_time":"$upstream_response_time"}'
+  service:
+    type: LoadBalancer
+    externalTrafficPolicy: Local
+%{ if load_balancer_ip != null ~}
+    loadBalancerIP: ${load_balancer_ip}
+%{ endif ~}
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: ingress-nginx
+          app.kubernetes.io/component: controller
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+%{ if istio_sidecar ~}
+  # Sidecar Istio в контроллере: запросы к сервисам проходят через Envoy,
+  # поэтому VirtualService (canary/blue-green/mirror) применяются и к внешнему трафику.
+  podLabels:
+    sidecar.istio.io/inject: "true"
+  podAnnotations:
+    traffic.sidecar.istio.io/includeInboundPorts: ""
+    traffic.sidecar.istio.io/excludeInboundPorts: "80,443"
+%{ endif ~}

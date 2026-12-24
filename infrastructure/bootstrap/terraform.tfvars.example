@@ -1,0 +1,3 @@
+cloud_id     = "b1gxxxxxxxxxxxxxxxxx"
+folder_id    = "b1gyyyyyyyyyyyyyyyyy"
+state_bucket = "credit-scoring-tfstate-<suffix>"
