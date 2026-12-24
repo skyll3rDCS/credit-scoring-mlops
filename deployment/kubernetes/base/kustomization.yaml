@@ -1,0 +1,33 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: credit-scoring
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: credit-scoring
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - api/serviceaccount.yaml
+  - api/configmap.yaml
+  - api/deployment.yaml
+  - api/service.yaml
+  - api/hpa.yaml
+  - api/pdb.yaml
+  - api/servicemonitor.yaml
+  - frontend/deployment.yaml
+  - redis/redis.yaml
+  - externalsecret.yaml
+  - ingress.yaml
+  - networkpolicy.yaml
+
+images:
+  - name: credit-scoring-api
+    newName: credit-scoring-api
+    newTag: local
+  - name: credit-scoring-frontend
+    newName: credit-scoring-frontend
+    newTag: local

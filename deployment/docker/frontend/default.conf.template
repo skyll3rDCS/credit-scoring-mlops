@@ -1,0 +1,37 @@
+# Переменная API_UPSTREAM подставляется entrypoint-скриптом nginx (envsubst)
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    server_tokens off;
+
+    gzip_static on;
+    client_max_body_size 1m;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Content-Security-Policy "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'" always;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location /api/ {
+        proxy_pass http://${API_UPSTREAM}/;
+        # Host остается именем сервиса: по нему sidecar Istio выбирает VirtualService
+        # (canary-веса и mirror), внешний домен уходит в X-Forwarded-Host.
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Request-ID $request_id;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 10s;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        expires 5m;
+    }
+}

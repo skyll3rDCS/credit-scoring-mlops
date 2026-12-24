@@ -1,0 +1,75 @@
+# Подстановка ID Lockbox-секретов и имен бакетов из ConfigMap environment-values
+# (lockbox.env оверлея) в ExternalSecret и конфиг batch-джоб.
+- source:
+    kind: ConfigMap
+    name: environment-values
+    fieldPath: data.app
+  targets:
+    - select:
+        kind: ExternalSecret
+        name: credit-scoring-secrets
+      fieldPaths: [spec.data.0.remoteRef.key]
+    - select:
+        kind: ExternalSecret
+        name: github-release
+      fieldPaths: [spec.data.0.remoteRef.key]
+- source:
+    kind: ConfigMap
+    name: environment-values
+    fieldPath: data.mlops
+  targets:
+    - select:
+        kind: ExternalSecret
+        name: mlops-s3
+      fieldPaths: [spec.dataFrom.0.extract.key]
+- source:
+    kind: ConfigMap
+    name: environment-values
+    fieldPath: data.loki
+  targets:
+    - select:
+        kind: ExternalSecret
+        name: loki-s3
+      fieldPaths: [spec.dataFrom.0.extract.key]
+- source:
+    kind: ConfigMap
+    name: environment-values
+    fieldPath: data.grafana
+  targets:
+    - select:
+        kind: ExternalSecret
+        name: grafana-admin
+      fieldPaths: [spec.data.0.remoteRef.key]
+- source:
+    kind: ConfigMap
+    name: environment-values
+    fieldPath: data.alerting
+  targets:
+    - select:
+        kind: ExternalSecret
+        name: alertmanager-receivers
+      fieldPaths: [spec.dataFrom.0.extract.key]
+- source:
+    kind: ConfigMap
+    name: environment-values
+    fieldPath: data.reports_bucket
+  targets:
+    - select:
+        kind: ConfigMap
+        name: credit-scoring-jobs-config
+      fieldPaths: [data.DRIFT_SUMMARY_URI, data.REPORTS_URI, data.LABELED_MANIFEST_URI]
+      options:
+        delimiter: /
+        index: 2
+- source:
+    kind: ConfigMap
+    name: environment-values
+    fieldPath: data.mlflow_bucket
+  targets:
+    - select:
+        kind: ConfigMap
+        name: credit-scoring-jobs-config
+      fieldPaths: [data.MLFLOW_ARTIFACTS_DESTINATION]
+      options:
+        delimiter: /
+        index: 2

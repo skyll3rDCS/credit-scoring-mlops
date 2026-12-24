@@ -1,0 +1,8 @@
+# Кластерные ресурсы поверх Helm-релизов Terraform: доступ ESO к Lockbox и
+# выпуск TLS-сертификатов Let's Encrypt для Ingress.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - clustersecretstore.yaml
+  - clusterissuer.yaml

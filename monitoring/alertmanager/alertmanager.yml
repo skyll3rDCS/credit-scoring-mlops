@@ -1,0 +1,39 @@
+# Alertmanager локального стенда. Уведомления уходят в webhook-приемник
+# (контейнер alert-sink печатает их в лог), маршрутизация как в кластере:
+# critical - дежурному, team=ml - ML-команде.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: default
+  group_by: ["alertname", "severity"]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+  routes:
+    - receiver: oncall
+      matchers: ['severity = "critical"']
+      continue: true
+    - receiver: ml-team
+      matchers: ['team = "ml"']
+
+inhibit_rules:
+  - source_matchers: ['alertname = "CreditApiDown"']
+    target_matchers: ['alertname =~ "CreditApi.*|CreditModel.*"']
+  - source_matchers: ['severity = "critical"']
+    target_matchers: ['severity = "warning"']
+    equal: ["alertname"]
+
+receivers:
+  - name: default
+    webhook_configs:
+      - url: http://alert-sink:8080/default
+        send_resolved: true
+  - name: oncall
+    webhook_configs:
+      - url: http://alert-sink:8080/oncall
+        send_resolved: true
+  - name: ml-team
+    webhook_configs:
+      - url: http://alert-sink:8080/ml-team
+        send_resolved: true

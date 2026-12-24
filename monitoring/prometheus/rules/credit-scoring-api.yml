@@ -1,0 +1,149 @@
+# Правила для API инференса. Источник для docker-compose (Prometheus) и для
+# Kubernetes (PrometheusRule генерирует scripts/render_prometheus_rules.py).
+# Ссылки runbook ведут в docs/runbook.md.
+groups:
+  - name: credit-scoring-api.recording
+    interval: 30s
+    rules:
+      - record: credit:api_requests:rate5m
+        expr: sum by (endpoint, status) (rate(credit_api_requests_total[5m]))
+      - record: credit:api_error_ratio:rate5m
+        expr: |
+          sum(rate(credit_api_requests_total{endpoint=~"/predict.*", status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(credit_api_requests_total{endpoint=~"/predict.*"}[5m])), 1e-9)
+      - record: credit:api_latency_seconds:p95_5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(credit_api_request_duration_seconds_bucket{endpoint="/predict"}[5m])))
+      - record: credit:api_latency_seconds:p99_5m
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le) (rate(credit_api_request_duration_seconds_bucket{endpoint="/predict"}[5m])))
+      - record: credit:model_inference_seconds:p95_5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, variant) (rate(credit_model_inference_duration_seconds_bucket[5m])))
+      - record: credit:model_default_rate:ratio_1h
+        expr: |
+          sum by (variant) (rate(credit_model_predictions_total{predicted_class="1"}[1h]))
+          /
+          clamp_min(sum by (variant) (rate(credit_model_predictions_total[1h])), 1e-9)
+      - record: credit:model_default_rate:ratio_24h
+        expr: |
+          sum by (variant) (rate(credit_model_predictions_total{predicted_class="1"}[24h]))
+          /
+          clamp_min(sum by (variant) (rate(credit_model_predictions_total[24h])), 1e-9)
+      - record: credit:cache_hit_ratio:rate15m
+        expr: |
+          sum(rate(credit_cache_requests_total{result="hit"}[15m]))
+          /
+          clamp_min(sum(rate(credit_cache_requests_total{result=~"hit|miss"}[15m])), 1e-9)
+      - record: credit:shadow_agreement:ratio_30m
+        expr: |
+          sum(rate(credit_shadow_predictions_total{agreement="true"}[30m]))
+          /
+          clamp_min(sum(rate(credit_shadow_predictions_total[30m])), 1e-9)
+
+  - name: credit-scoring-api.alerts
+    rules:
+      - alert: CreditApiDown
+        expr: absent(up{job=~".*credit-scoring-api.*"} == 1)
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: Нет ни одного живого инстанса API кредитного скоринга
+          description: Prometheus не может собрать метрики ни с одного пода API 2 минуты.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditapidown
+
+      - alert: CreditModelNotLoaded
+        expr: max by (instance) (credit_model_loaded) == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: ml
+        annotations:
+          summary: "Модель не загружена на {{ $labels.instance }}"
+          description: Под жив, но /ready отвечает 503 - файл ONNX не найден или поврежден.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditmodelnotloaded
+
+      - alert: CreditApiHighErrorRate
+        expr: credit:api_error_ratio:rate5m > 0.02
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Доля 5xx на /predict {{ $value | humanizePercentage }}"
+          description: Более 2% запросов скоринга завершаются ошибкой сервера 5 минут подряд.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditapihigherrorrate
+
+      - alert: CreditApiLatencySLOBreach
+        expr: credit:api_latency_seconds:p95_5m > 0.05
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "p95 /predict {{ $value | humanizeDuration }} (SLO 50 мс)"
+          description: Задержка выше SLO 10 минут. Проверьте насыщение CPU и HPA.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditapilatencyslobreach
+
+      - alert: CreditApiLatencyCritical
+        expr: credit:api_latency_seconds:p99_5m > 0.25
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "p99 /predict {{ $value | humanizeDuration }}"
+          description: Хвост задержек выше 250 мс - кредитный конвейер начнет получать таймауты.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditapilatencyslobreach
+
+      - alert: CreditApiNoTraffic
+        expr: sum(rate(credit_api_requests_total{endpoint=~"/predict.*"}[15m])) == 0
+        for: 30m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: На /predict нет запросов 30 минут
+          description: Возможна проблема с Ingress, DNS или интеграцией кредитного конвейера.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditapinotraffic
+
+      - alert: CreditPredictionRateShift
+        expr: |
+          abs(credit:model_default_rate:ratio_1h - credit:model_default_rate:ratio_24h) > 0.1
+          and on (variant) sum by (variant) (rate(credit_model_predictions_total[1h])) > 0.1
+        for: 30m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: "Доля прогнозов «дефолт» ({{ $labels.variant }}) сместилась на {{ $value | humanizePercentage }}"
+          description: Быстрый сигнал дрифта предсказаний до ежечасной проверки Evidently.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditpredictionrateshift
+
+      - alert: CreditCacheErrors
+        expr: sum(rate(credit_cache_requests_total{result="error"}[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: Ошибки обращения к Redis
+          description: API работает без кеша (деградация производительности, не отказ).
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditcacheerrors
+
+      - alert: CreditShadowDisagreement
+        expr: credit:shadow_agreement:ratio_30m < 0.95 and sum(rate(credit_shadow_predictions_total[30m])) > 0
+        for: 30m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: "Shadow-модель согласна с основной в {{ $value | humanizePercentage }} решений"
+          description: Новая модель заметно расходится с текущей - не продвигайте ее без анализа.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditshadowdisagreement

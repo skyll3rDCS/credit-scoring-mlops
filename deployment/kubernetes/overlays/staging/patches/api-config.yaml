@@ -1,0 +1,10 @@
+# Staging: A/B 50/50 и полное логирование признаков для отладки дрифта.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: credit-scoring-api-config
+  namespace: credit-scoring
+data:
+  AB_TRAFFIC_SHARE_B: "0.5"
+  PREDICTION_LOG_SAMPLE_RATE: "1.0"
+  LOG_LEVEL: DEBUG

@@ -1,0 +1,70 @@
+# Два Ingress-объекта: веб-форма и прямой REST API. Раздельно, потому что
+# с Istio каждому нужен свой upstream-vhost (см. components/istio).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: credit-scoring-web
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 1m
+    nginx.ingress.kubernetes.io/limit-rps: "20"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [credit.example.ru]
+      secretName: credit-scoring-web-tls
+  rules:
+    - host: credit.example.ru
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: credit-scoring-frontend
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: credit-scoring-api
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 2m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "15"
+    # Ограничение частоты с одного IP; интеграции ходят пакетами через /predict/batch.
+    nginx.ingress.kubernetes.io/limit-rps: "100"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [api.credit.example.ru]
+      secretName: credit-scoring-api-tls
+  rules:
+    - host: api.credit.example.ru
+      http:
+        paths:
+          - path: /predict
+            pathType: Prefix
+            backend:
+              service:
+                name: credit-scoring-api
+                port:
+                  name: http
+          - path: /model
+            pathType: Exact
+            backend:
+              service:
+                name: credit-scoring-api
+                port:
+                  name: http
+          - path: /ready
+            pathType: Exact
+            backend:
+              service:
+                name: credit-scoring-api
+                port:
+                  name: http

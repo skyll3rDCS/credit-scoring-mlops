@@ -1,0 +1,91 @@
+# Ежечасная проверка дрифта: признаки из логов предсказаний в Loki за сутки,
+# отчеты Evidently в Object Storage, метрики в Pushgateway -> Prometheus -> алерты.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: drift-monitor
+  labels:
+    app.kubernetes.io/name: drift-monitor
+    app.kubernetes.io/component: batch
+spec:
+  schedule: "15 * * * *"
+  timeZone: Europe/Moscow
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: drift-monitor
+            app.kubernetes.io/component: batch
+          annotations:
+            # Под джобы должен завершаться, sidecar Istio ему не нужен.
+            sidecar.istio.io/inject: "false"
+        spec:
+          restartPolicy: Never
+          serviceAccountName: trainer
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          nodeSelector:
+            workload: batch
+          tolerations:
+            - key: workload
+              operator: Equal
+              value: batch
+              effect: NoSchedule
+          containers:
+            - name: drift
+              image: credit-scoring-trainer
+              args:
+                - drift
+                - --loki-url
+                - http://loki-gateway.monitoring.svc.cluster.local
+                - --since-hours
+                - "24"
+              envFrom:
+                - secretRef:
+                    name: mlops-s3
+                - configMapRef:
+                    name: credit-scoring-jobs-config
+              resources:
+                requests:
+                  cpu: "1"
+                  memory: 2Gi
+                limits:
+                  memory: 4Gi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: false
+                capabilities:
+                  drop: ["ALL"]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: credit-scoring-jobs-config
+  labels:
+    app.kubernetes.io/component: batch
+data:
+  DVC_REMOTE: yandex
+  S3_ENDPOINT_URL: https://storage.yandexcloud.net
+  AWS_DEFAULT_REGION: ru-central1
+  PUSHGATEWAY_URL: http://pushgateway-prometheus-pushgateway.monitoring.svc.cluster.local:9091
+  # Имена бакетов подставляют оверлеи окружений (outputs Terraform: buckets).
+  DRIFT_SUMMARY_URI: s3://REPORTS_BUCKET/drift/latest/drift_summary.json
+  REPORTS_URI: s3://REPORTS_BUCKET
+  LABELED_MANIFEST_URI: s3://REPORTS_BUCKET/labeled/manifest.json
+  GITHUB_REPOSITORY: OWNER/credit-scoring
+  MLFLOW_ARTIFACTS_DESTINATION: s3://MLFLOW_BUCKET/artifacts
+  MLFLOW_TRACKING_URI: http://mlflow.mlops.svc.cluster.local:5000

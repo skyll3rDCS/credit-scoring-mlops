@@ -1,0 +1,24 @@
+# Batch-контур: MLflow, мониторинг дрифта, поды задач Airflow (переобучение).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: mlops
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: credit-scoring
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - externalsecret.yaml
+  - mlflow.yaml
+  - drift-cronjob.yaml
+  - airflow-rbac.yaml
+  - networkpolicy.yaml
+
+images:
+  - name: credit-scoring-trainer
+    newName: credit-scoring-trainer
+    newTag: local

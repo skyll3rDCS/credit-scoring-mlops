@@ -1,0 +1,77 @@
+# Алерты по логам (Loki ruler -> Alertmanager). В Kubernetes попадают в Loki
+# через ConfigMap с меткой loki_rule=1 (monitoring/kustomization.yaml).
+groups:
+  - name: credit-scoring-logs
+    interval: 1m
+    rules:
+      - record: credit:log_predictions:rate5m
+        expr: |
+          sum(rate({app="credit-scoring-api"} | json | event="prediction" [5m]))
+
+      - alert: CreditApiErrorLogsSpike
+        expr: |
+          sum(count_over_time({app="credit-scoring-api", level="ERROR"} [5m])) > 10
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Всплеск ERROR-логов API: {{ $value }} за 5 минут"
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditapierrorlogsspike
+
+      - alert: CreditApiUnhandledException
+        expr: |
+          sum(count_over_time({app="credit-scoring-api"} | json | message="unhandled error" [5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: Необработанные исключения в API
+          description: "Трейсы: {app=\"credit-scoring-api\"} | json | message=\"unhandled error\""
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditapierrorlogsspike
+
+      - alert: CreditModelLoadFailedLog
+        expr: |
+          sum(count_over_time({app="credit-scoring-api"} | json | event="model_load_failed" [10m])) > 0
+        labels:
+          severity: critical
+          team: ml
+        annotations:
+          summary: Под API не смог загрузить модель ONNX
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditmodelnotloaded
+
+      - alert: CreditApi5xxInAccessLog
+        expr: |
+          sum(count_over_time({app="credit-scoring-api"} | json | event="http_request" | status >= 500 [5m])) > 20
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "{{ $value }} ответов 5xx в логах за 5 минут"
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditapihigherrorrate
+
+      - alert: CreditShadowModelFailing
+        expr: |
+          sum(count_over_time({app="credit-scoring-api"} |= "shadow failed" [10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: Shadow-модель падает на реальном трафике
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditshadowdisagreement
+
+      - alert: CreditPredictionLogsMissing
+        expr: |
+          sum(count_over_time({app="credit-scoring-api"} | json | event="prediction" [30m])) == 0
+          and on() sum(count_over_time({app="credit-scoring-api"} | json | event="http_request" | path="/predict" [30m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: Запросы идут, но события prediction не доходят до Loki
+          description: Мониторинг дрифта останется без данных - проверьте Alloy и PREDICTION_LOG_SAMPLE_RATE.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditdriftmonitorstale

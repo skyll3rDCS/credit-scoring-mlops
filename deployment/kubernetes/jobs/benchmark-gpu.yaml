@@ -1,0 +1,56 @@
+# Бенчмарк инференса на GPU-ноде (node group gpu, масштабируется с нуля).
+# Образ - GPU-вариант trainer (см. Dockerfile: BASE_IMAGE nvidia/cuda, ORT_PACKAGE
+# onnxruntime-gpu). Сравнение с CPU-результатами - в reports/benchmark/BENCHMARK.md.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: benchmark-gpu
+  namespace: mlops
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: benchmark
+        app.kubernetes.io/component: batch
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: trainer
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        workload: gpu
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: benchmark
+          image: credit-scoring-trainer-gpu
+          args: ["benchmark", "--label", "k8s-gpu"]
+          envFrom:
+            - secretRef:
+                name: mlops-s3
+            - configMapRef:
+                name: credit-scoring-jobs-config
+          resources:
+            requests:
+              cpu: "2"
+              memory: 6Gi
+              nvidia.com/gpu: "1"
+            limits:
+              memory: 8Gi
+              nvidia.com/gpu: "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

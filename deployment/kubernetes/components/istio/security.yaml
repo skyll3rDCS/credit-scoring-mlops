@@ -1,0 +1,47 @@
+# Весь трафик внутри namespace - только mTLS.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: credit-scoring
+spec:
+  mtls:
+    mode: STRICT
+---
+# API принимает запросы только от ingress-контроллера и frontend.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: credit-scoring-api
+  namespace: credit-scoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: credit-scoring-api
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/ingress-nginx/sa/ingress-nginx
+              - cluster.local/ns/credit-scoring/sa/credit-scoring-frontend
+      to:
+        - operation:
+            methods: ["GET", "POST"]
+            paths: ["/predict", "/predict/*", "/model", "/ready", "/health"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: credit-scoring-frontend
+  namespace: credit-scoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: credit-scoring-frontend
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/ingress-nginx/sa/ingress-nginx

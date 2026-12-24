@@ -1,0 +1,38 @@
+# Маршрутизация API внутри mesh (ingress-nginx, frontend -> API).
+#  - заголовок x-canary: always - принудительно на canary (ручная проверка, smoke);
+#  - остальной трафик делится весами stable/canary;
+#  - mirror - shadow-режим: копия запросов уходит на canary, ответ отбрасывается.
+# rollout.py меняет веса и mirror маршрута primary (get -> правка -> replace).
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: credit-scoring-api
+  namespace: credit-scoring
+spec:
+  hosts:
+    - credit-scoring-api.credit-scoring.svc.cluster.local
+  http:
+    - name: canary-header
+      match:
+        - headers:
+            x-canary:
+              exact: always
+      route:
+        - destination:
+            host: credit-scoring-api.credit-scoring.svc.cluster.local
+            subset: canary
+    - name: primary
+      timeout: 5s
+      retries:
+        attempts: 2
+        perTryTimeout: 2s
+        retryOn: connect-failure,refused-stream,unavailable,503
+      route:
+        - destination:
+            host: credit-scoring-api.credit-scoring.svc.cluster.local
+            subset: stable
+          weight: 100
+        - destination:
+            host: credit-scoring-api.credit-scoring.svc.cluster.local
+            subset: canary
+          weight: 0

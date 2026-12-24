@@ -1,0 +1,10 @@
+# A/B-тест в production: 90% трафика на эталон (A), 10% на оптимизированную
+# модель (B); долю B увеличивают по результатам сравнения на дашборде.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: credit-scoring-api-config
+  namespace: credit-scoring
+data:
+  AB_TRAFFIC_SHARE_B: "0.1"
+  PREDICTION_LOG_SAMPLE_RATE: "0.5"

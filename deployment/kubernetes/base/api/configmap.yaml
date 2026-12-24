@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: credit-scoring-api-config
+  labels:
+    app.kubernetes.io/name: credit-scoring-api
+data:
+  # Вариант A - эталон fp32, вариант B - оптимизированная модель (A/B-тест).
+  MODEL_A_PATH: /app/models/onnx/model.onnx
+  MODEL_B_PATH: /app/models/onnx/model_pruned_int8.onnx
+  AB_TRAFFIC_SHARE_B: "0.5"
+  # Shadow-модель считает весь трафик, ответ клиенту не отдается.
+  SHADOW_MODEL_PATH: ""
+  DECISION_THRESHOLD: "0.5"
+  CACHE_TTL_SECONDS: "3600"
+  PREDICTION_LOG_SAMPLE_RATE: "1.0"
+  ORT_INTRA_OP_THREADS: "1"
+  LOG_LEVEL: INFO
+  DEPLOYMENT_TRACK: stable

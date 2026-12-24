@@ -1,0 +1,203 @@
+# Локальный стенд: API (A/B + shadow + Redis-кеш), frontend и полный контур
+# наблюдаемости - Prometheus + Alertmanager, Grafana, Loki + Alloy, Pushgateway.
+#
+#   docker compose up -d --build
+#   python scripts/smoke_test.py --url http://localhost:8000
+#   docker compose --profile jobs run --rm drift      # отчет дрифта по логам из Loki
+#   docker compose --profile loadtest up locust       # нагрузка через Locust UI (:8089)
+#
+# Grafana: http://localhost:3000 (admin / admin), Prometheus :9090,
+# Alertmanager :9093, frontend http://localhost:8080.
+name: credit-scoring
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: deployment/docker/api/Dockerfile
+    image: credit-scoring-api:local
+    environment:
+      MODEL_A_PATH: /app/models/onnx/model.onnx
+      MODEL_B_PATH: /app/models/onnx/model_pruned_int8.onnx
+      AB_TRAFFIC_SHARE_B: "0.5"
+      SHADOW_MODEL_PATH: /app/models/onnx/model_int8_static.onnx
+      REDIS_URL: redis://:${REDIS_PASSWORD:-local-redis}@redis:6379/0
+      ORT_INTRA_OP_THREADS: "1"
+      APP_VERSION: local
+      LOG_LEVEL: INFO
+    labels:
+      app.kubernetes.io/name: credit-scoring-api
+    ports: ["8000:8000"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 384m}
+    logging: *logging
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deployment/docker/frontend/Dockerfile
+    image: credit-scoring-frontend:local
+    environment:
+      API_UPSTREAM: api:8000
+    labels:
+      app.kubernetes.io/name: credit-scoring-frontend
+    ports: ["8080:8080"]
+    depends_on: [api]
+    # В кластере /etc/nginx/conf.d - emptyDir, смонтированный до старта контейнера.
+    # Локально read-only root с tmpfs не работает: entrypoint пишет конфиг из
+    # шаблона при старте, поэтому здесь root доступен на запись.
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: *logging
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.12.2-alpine
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:-local-redis}
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+    labels:
+      app.kubernetes.io/name: redis
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD:-local-redis}\" --no-auth-warning ping | grep PONG"]
+      interval: 5s
+      retries: 10
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-local-redis}
+    logging: *logging
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.100.0-alpine
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-local-redis}
+    depends_on: [redis]
+    logging: *logging
+
+  prometheus:
+    image: prom/prometheus:v3.7.3
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports: ["9090:9090"]
+    logging: *logging
+
+  alertmanager:
+    image: prom/alertmanager:v0.29.0
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports: ["9093:9093"]
+    logging: *logging
+
+  # Приемник webhook: уведомления Alertmanager видны в docker compose logs alert-sink
+  alert-sink:
+    image: mendhak/http-https-echo:37
+    environment:
+      HTTP_PORT: "8080"
+      LOG_IGNORE_PATH: /healthz
+    logging: *logging
+
+  pushgateway:
+    image: prom/pushgateway:v1.11.2
+    ports: ["9091:9091"]
+    logging: *logging
+
+  loki:
+    image: grafana/loki:3.6.0
+    command: ["-config.file=/etc/loki/loki-config.yml"]
+    volumes:
+      - ./monitoring/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      # ruler в однотенантном режиме читает правила из каталога тенанта "fake"
+      - ./monitoring/loki/rules:/etc/loki/rules/fake:ro
+    ports: ["3100:3100"]
+    logging: *logging
+
+  alloy:
+    image: grafana/alloy:v1.12.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [loki]
+    logging: *logging
+
+  grafana:
+    image: grafana/grafana:12.3.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports: ["3000:3000"]
+    depends_on: [prometheus, loki]
+    logging: *logging
+
+  # Джоба мониторинга дрифта (в кластере - CronJob): признаки из логов
+  # предсказаний в Loki -> Evidently -> метрики в Pushgateway.
+  drift:
+    profiles: [jobs]
+    build:
+      context: .
+      dockerfile: deployment/docker/trainer/Dockerfile
+    image: credit-scoring-trainer:local
+    entrypoint: ["/usr/local/bin/entrypoint.sh"]
+    command: ["drift", "--loki-url", "http://loki:3100", "--since-hours", "24"]
+    environment:
+      DVC_REMOTE: localstore
+      PUSHGATEWAY_URL: http://pushgateway:9091
+    volumes:
+      - ./dvc-storage:/app/dvc-storage:ro
+      - ./reports/drift:/app/reports/drift
+    depends_on: [loki, pushgateway]
+
+  locust:
+    profiles: [loadtest]
+    image: locustio/locust:2.48.0
+    command: ["-f", "/mnt/locust/locustfile.py", "--host", "http://api:8000"]
+    volumes:
+      - ./loadtest:/mnt/locust:ro
+      - ./tests/fixtures:/mnt/fixtures:ro
+    environment:
+      LOADTEST_SAMPLE: /mnt/fixtures/credit_sample.csv
+    ports: ["8089:8089"]
+    depends_on: [api]
+
+volumes:
+  prometheus-data:
+  loki-data:
+  grafana-data:

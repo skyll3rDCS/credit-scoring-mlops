@@ -1,0 +1,70 @@
+# Staging: тот же контур, что production, меньше реплик; сюда сначала
+# выкатывается каждая сборка из main, здесь же отрабатывается canary.
+# CI меняет только теги образов: kustomize edit set image ...
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - ../../mlops
+  - ../../platform
+  - ../../../../monitoring
+
+components:
+  - ../../components/istio
+
+labels:
+  - pairs:
+      environment: staging
+    includeSelectors: false
+
+images:
+  - name: credit-scoring-api
+    newName: cr.yandex/REGISTRY_ID/credit-scoring-api
+    newTag: 1.0.0
+  - name: credit-scoring-api-canary
+    newName: cr.yandex/REGISTRY_ID/credit-scoring-api
+    newTag: 1.0.0
+  - name: credit-scoring-frontend
+    newName: cr.yandex/REGISTRY_ID/credit-scoring-frontend
+    newTag: 1.0.0
+  - name: credit-scoring-trainer
+    newName: cr.yandex/REGISTRY_ID/credit-scoring-trainer
+    newTag: 1.0.0
+
+configMapGenerator:
+  # ID секретов Lockbox и имена бакетов (outputs Terraform). В кластер не попадает.
+  - name: environment-values
+    envs:
+      - lockbox.env
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+
+patches:
+  - path: patches/hpa.yaml
+  - path: patches/api-config.yaml
+  - target:
+      kind: Ingress
+      name: credit-scoring-web
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: credit-staging.example.ru
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: credit-staging.example.ru
+  - target:
+      kind: Ingress
+      name: credit-scoring-api
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: api.credit-staging.example.ru
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: api.credit-staging.example.ru
+
+replacements:
+  - path: replacements.yaml

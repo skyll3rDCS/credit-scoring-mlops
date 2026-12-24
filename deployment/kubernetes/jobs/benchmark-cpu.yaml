@@ -1,0 +1,52 @@
+# Бенчмарк инференса на CPU-ноде. Запуск:
+#   kubectl apply -f deployment/kubernetes/jobs/benchmark-cpu.yaml
+#   kubectl -n mlops logs job/benchmark-cpu
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: benchmark-cpu
+  namespace: mlops
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: benchmark
+        app.kubernetes.io/component: batch
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: trainer
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        workload: batch
+      tolerations:
+        - key: workload
+          operator: Equal
+          value: batch
+          effect: NoSchedule
+      containers:
+        - name: benchmark
+          image: credit-scoring-trainer
+          args: ["benchmark", "--label", "k8s-cpu", "--threads", "1", "2", "4"]
+          envFrom:
+            - secretRef:
+                name: mlops-s3
+            - configMapRef:
+                name: credit-scoring-jobs-config
+          resources:
+            requests: {cpu: "4", memory: 4Gi}
+            limits: {cpu: "4", memory: 6Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

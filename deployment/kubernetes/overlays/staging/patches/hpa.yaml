@@ -1,0 +1,8 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: credit-scoring-api
+  namespace: credit-scoring
+spec:
+  minReplicas: 1
+  maxReplicas: 3

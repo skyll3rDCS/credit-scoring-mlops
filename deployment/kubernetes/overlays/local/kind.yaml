@@ -1,0 +1,13 @@
+# kind-кластер для проверки манифестов: Calico не нужен, NetworkPolicy
+# в kindnet (>= 0.24) поддерживаются; порты 80/443 проброшены для ingress-nginx.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: credit-scoring
+nodes:
+  - role: control-plane
+    labels:
+      ingress-ready: "true"
+    extraPortMappings:
+      - containerPort: 80
+        hostPort: 8088
+        protocol: TCP

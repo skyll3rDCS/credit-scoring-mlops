@@ -1,0 +1,102 @@
+# Правила уровня кластера (метрики kube-state-metrics, cAdvisor, Istio).
+# В docker-compose этих метрик нет, правила просто не срабатывают.
+groups:
+  - name: credit-scoring-kubernetes.alerts
+    rules:
+      - alert: CreditApiReplicasUnavailable
+        expr: |
+          kube_deployment_status_replicas_available{namespace="credit-scoring", deployment="credit-scoring-api"}
+          < 2
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Доступно реплик API: {{ $value }}"
+          description: Меньше двух готовых подов - нет отказоустойчивости между зонами.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditapireplicasunavailable
+
+      - alert: CreditPodCrashLooping
+        expr: |
+          increase(kube_pod_container_status_restarts_total{namespace=~"credit-scoring|mlops"}[15m]) > 3
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} перезапускается"
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditpodcrashlooping
+
+      - alert: CreditApiHPAMaxedOut
+        expr: |
+          kube_horizontalpodautoscaler_status_current_replicas{namespace="credit-scoring"}
+          >= kube_horizontalpodautoscaler_spec_max_replicas{namespace="credit-scoring"}
+        for: 15m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: HPA API уперся в maxReplicas
+          description: Нагрузка выше расчетной емкости; увеличьте maxReplicas или max_size node group.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditapihpamaxedout
+
+      - alert: CreditContainerMemoryNearLimit
+        expr: |
+          max by (namespace, pod, container) (
+            container_memory_working_set_bytes{namespace=~"credit-scoring|mlops", container!=""}
+            / on (namespace, pod, container)
+            kube_pod_container_resource_limits{resource="memory", namespace=~"credit-scoring|mlops"}
+          ) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "{{ $labels.pod }}/{{ $labels.container }}: память {{ $value | humanizePercentage }} от лимита"
+
+      - alert: CreditCpuThrottling
+        expr: |
+          sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="credit-scoring", container="api"}[5m]))
+          /
+          sum by (pod) (rate(container_cpu_cfs_periods_total{namespace="credit-scoring", container="api"}[5m]))
+          > 0.25
+        for: 15m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "{{ $labels.pod }} троттлится по CPU ({{ $value | humanizePercentage }} периодов)"
+
+      - alert: CreditRedisDown
+        expr: redis_up == 0 or absent(redis_up)
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: Redis недоступен - API работает без кеша
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditcacheerrors
+
+      - alert: CreditCanaryHighErrorRate
+        expr: |
+          sum(rate(istio_requests_total{destination_workload="credit-scoring-api-canary", response_code=~"5.."}[2m]))
+          /
+          clamp_min(sum(rate(istio_requests_total{destination_workload="credit-scoring-api-canary"}[2m])), 1e-9)
+          > 0.02
+        for: 2m
+        labels:
+          severity: critical
+          team: ml
+        annotations:
+          summary: "Canary-версия API отвечает 5xx: {{ $value | humanizePercentage }}"
+          description: rollout.py откатит canary автоматически; если выкладка уже завершена - выполните workflow rollback.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditcanaryhigherrorrate
+
+      - alert: CreditRetrainingPipelineFailed
+        expr: max(credit_retraining_last_status) == 0
+        for: 5m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: Последний запуск DAG переобучения завершился ошибкой
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditretrainingpipelinefailed

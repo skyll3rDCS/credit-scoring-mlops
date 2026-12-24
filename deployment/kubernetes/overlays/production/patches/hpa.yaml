@@ -1,0 +1,10 @@
+# Пик 500 RPS: под 1 vCPU держит ~1300 RPS в SLO, при целевой загрузке CPU 70%
+# хватает 1 реплики, но минимум 3 - по одной на зону доступности.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: credit-scoring-api
+  namespace: credit-scoring
+spec:
+  minReplicas: 3
+  maxReplicas: 12

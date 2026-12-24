@@ -1,0 +1,102 @@
+# Новая версия API (canary / green). В покое 0 реплик; rollout.py задает образ,
+# масштабирует до нужного числа реплик и переключает веса в VirtualService.
+# Образ - отдельный плейсхолдер, чтобы CI менял тег canary независимо от stable.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: credit-scoring-api-canary
+  namespace: credit-scoring
+  labels:
+    app.kubernetes.io/name: credit-scoring-api
+    app.kubernetes.io/component: inference
+    track: canary
+spec:
+  replicas: 0
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 300
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: credit-scoring-api
+      track: canary
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: credit-scoring-api
+        app.kubernetes.io/component: inference
+        track: canary
+        version: canary
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+        proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'
+    spec:
+      serviceAccountName: credit-scoring-api
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        workload: inference
+      containers:
+        - name: api
+          image: credit-scoring-api-canary
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: credit-scoring-api-config
+          env:
+            - name: DEPLOYMENT_TRACK
+              value: canary
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: credit-scoring-secrets
+                  key: REDIS_URL
+          resources:
+            requests:
+              cpu: "1"
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 384Mi
+          startupProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

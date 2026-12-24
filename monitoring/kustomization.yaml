@@ -1,0 +1,33 @@
+# Мониторинг в Kubernetes поверх Helm-релизов (kube-prometheus-stack, Loki):
+# дашборды подхватывает sidecar Grafana, Loki-правила - sidecar Loki ruler,
+# PrometheusRule - Prometheus Operator. Те же файлы использует docker-compose.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: monitoring
+
+resources:
+  - kubernetes/prometheusrules.yaml
+  - kubernetes/externalsecrets.yaml
+
+generatorOptions:
+  disableNameSuffixHash: true
+
+configMapGenerator:
+  - name: grafana-dashboards-credit-scoring
+    files:
+      - grafana/dashboards/api-overview.json
+      - grafana/dashboards/model-drift.json
+      - grafana/dashboards/infrastructure.json
+      - grafana/dashboards/logs.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Credit Scoring
+  - name: loki-rules-credit-scoring
+    files:
+      - loki/rules/credit-scoring.yaml
+    options:
+      labels:
+        loki_rule: "1"

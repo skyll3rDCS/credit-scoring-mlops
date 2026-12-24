@@ -1,0 +1,110 @@
+# MLflow Tracking + Model Registry. Метаданные - SQLite на PVC (одна реплика),
+# артефакты - в бакете mlflow через --serve-artifacts (клиентам не нужны S3-ключи).
+# Для нагрузки нескольких команд backend-store меняется на Managed PostgreSQL.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mlflow-db
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: yc-network-ssd
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  labels:
+    app.kubernetes.io/name: mlflow
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mlflow
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mlflow
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        node-group: system
+      containers:
+        - name: mlflow
+          image: credit-scoring-trainer
+          command: ["mlflow", "server"]
+          args:
+            - --host=0.0.0.0
+            - --port=5000
+            - --backend-store-uri=sqlite:////mlflow/mlflow.db
+            - --serve-artifacts
+            - --artifacts-destination=$(MLFLOW_ARTIFACTS_DESTINATION)
+            - --allowed-hosts=mlflow,mlflow.mlops,mlflow.mlops.svc.cluster.local,mlflow.mlops.svc.cluster.local:5000,localhost:5000
+            - --workers=2
+          envFrom:
+            - secretRef:
+                name: mlops-s3
+          env:
+            - name: MLFLOW_S3_ENDPOINT_URL
+              value: https://storage.yandexcloud.net
+            - name: MLFLOW_ARTIFACTS_DESTINATION
+              valueFrom:
+                configMapKeyRef:
+                  name: credit-scoring-jobs-config
+                  key: MLFLOW_ARTIFACTS_DESTINATION
+          ports:
+            - name: http
+              containerPort: 5000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: db
+              mountPath: /mlflow
+      volumes:
+        - name: db
+          persistentVolumeClaim:
+            claimName: mlflow-db
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  labels:
+    app.kubernetes.io/name: mlflow
+spec:
+  selector:
+    app.kubernetes.io/name: mlflow
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http

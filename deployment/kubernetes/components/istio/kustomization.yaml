@@ -1,0 +1,65 @@
+# Istio: mTLS, авторизация между сервисами и управление трафиком для
+# canary / blue-green / shadow (mirror) выкладок. Веса и mirror меняет
+# src/credit_scoring/deploy/rollout.py, здесь - начальное состояние (100% stable).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - canary-deployment.yaml
+  - destinationrule.yaml
+  - virtualservice.yaml
+  - security.yaml
+  - podmonitor.yaml
+
+patches:
+  - target:
+      kind: Namespace
+      name: credit-scoring
+    patch: |-
+      - op: add
+        path: /metadata/labels/istio-injection
+        value: enabled
+  # Ingress-nginx с sidecar отправляет запрос на ClusterIP сервиса с нужным Host,
+  # и Envoy применяет VirtualService (веса stable/canary, mirror).
+  - target:
+      kind: Ingress
+      name: credit-scoring-api
+    patch: |-
+      - op: add
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1service-upstream
+        value: "true"
+      - op: add
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1upstream-vhost
+        value: credit-scoring-api.credit-scoring.svc.cluster.local
+  - target:
+      kind: Ingress
+      name: credit-scoring-web
+    patch: |-
+      - op: add
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1service-upstream
+        value: "true"
+      - op: add
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1upstream-vhost
+        value: credit-scoring-frontend.credit-scoring.svc.cluster.local
+  # При STRICT mTLS Prometheus без sidecar не может скрейпить порт 8000, поэтому
+  # метрики приложения забираются через merged-эндпоинт sidecar (:15020, PodMonitor).
+  - target:
+      kind: ServiceMonitor
+      name: credit-scoring-api
+    patch: |-
+      $patch: delete
+      apiVersion: monitoring.coreos.com/v1
+      kind: ServiceMonitor
+      metadata:
+        name: credit-scoring-api
+  - target:
+      kind: Deployment
+      name: credit-scoring-api
+    patch: |-
+      - op: add
+        path: /spec/template/metadata/annotations
+        value:
+          prometheus.io/scrape: "true"
+          prometheus.io/port: "8000"
+          prometheus.io/path: /metrics
+          proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'

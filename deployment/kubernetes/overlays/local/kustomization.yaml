@@ -1,0 +1,76 @@
+# Локальный кластер (kind / Docker Desktop): только serving-контур без Istio,
+# ESO и Prometheus Operator. Секрет генерируется из литералов (только для разработки).
+#   kind create cluster --config deployment/kubernetes/overlays/local/kind.yaml
+#   kind load docker-image credit-scoring-api:local credit-scoring-frontend:local
+#   kubectl apply -k deployment/kubernetes/overlays/local
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+namespace: credit-scoring
+
+secretGenerator:
+  - name: credit-scoring-secrets
+    literals:
+      - REDIS_PASSWORD=local-dev-only
+      - REDIS_URL=redis://:local-dev-only@redis:6379/0
+    options:
+      disableNameSuffixHash: true
+
+patches:
+  - patch: |-
+      $patch: delete
+      apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      metadata:
+        name: credit-scoring-secrets
+  - patch: |-
+      $patch: delete
+      apiVersion: monitoring.coreos.com/v1
+      kind: ServiceMonitor
+      metadata:
+        name: credit-scoring-api
+  - patch: |-
+      $patch: delete
+      apiVersion: monitoring.coreos.com/v1
+      kind: ServiceMonitor
+      metadata:
+        name: redis
+  # В kind нет node group с меткой workload=inference и нет 1 свободного vCPU на под.
+  - target:
+      kind: Deployment
+      name: credit-scoring-api
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/nodeSelector
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: 250m, memory: 256Mi}
+          limits: {cpu: "1", memory: 384Mi}
+  - target:
+      kind: Ingress
+    patch: |-
+      - op: remove
+        path: /metadata/annotations/cert-manager.io~1cluster-issuer
+      - op: remove
+        path: /spec/tls
+      - op: replace
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1ssl-redirect
+        value: "false"
+  - target:
+      kind: Ingress
+      name: credit-scoring-web
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: credit.localtest.me
+  - target:
+      kind: Ingress
+      name: credit-scoring-api
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: api.localtest.me

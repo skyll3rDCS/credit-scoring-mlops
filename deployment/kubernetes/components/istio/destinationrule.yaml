@@ -1,0 +1,30 @@
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: credit-scoring-api
+  namespace: credit-scoring
+spec:
+  host: credit-scoring-api.credit-scoring.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+    connectionPool:
+      tcp:
+        maxConnections: 1000
+        connectTimeout: 2s
+      http:
+        http1MaxPendingRequests: 1000
+        maxRequestsPerConnection: 0
+    # Под, отвечающий 5xx подряд, временно исключается из балансировки.
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+  subsets:
+    - name: stable
+      labels:
+        track: stable
+    - name: canary
+      labels:
+        track: canary

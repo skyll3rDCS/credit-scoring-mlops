@@ -1,0 +1,88 @@
+# Метрики дрифта пушит джоба drift-monitor (Evidently) в Pushgateway.
+groups:
+  - name: credit-scoring-drift.alerts
+    rules:
+      - alert: CreditDataDriftDetected
+        expr: max(credit_drift_detected) == 1
+        for: 5m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: "Дрифт данных: {{ with query \"max(credit_drift_share)\" }}{{ . | first | value | humanizePercentage }}{{ end }} признаков"
+          description: Evidently обнаружил сдвиг распределений входных признаков относительно обучающей выборки.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditdatadriftdetected
+
+      - alert: CreditPredictionDriftHigh
+        expr: max(credit_prediction_psi) > 0.25
+        for: 5m
+        labels:
+          severity: critical
+          team: ml
+        annotations:
+          summary: "PSI вероятности дефолта {{ $value | printf \"%.3f\" }} > 0.25"
+          description: Распределение скоров существенно изменилось - пересмотрите порог и проверьте качество модели.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditpredictiondrifthigh
+
+      - alert: CreditPredictionDriftModerate
+        expr: max(credit_prediction_psi) > 0.1 and max(credit_prediction_psi) <= 0.25
+        for: 30m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: "PSI вероятности дефолта {{ $value | printf \"%.3f\" }} (зона наблюдения)"
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditpredictiondrifthigh
+
+      - alert: CreditConceptDrift
+        expr: max(credit_concept_drift_detected) == 1
+        for: 5m
+        labels:
+          severity: critical
+          team: ml
+        annotations:
+          summary: Concept drift - качество упало при стабильных признаках
+          description: "Падение ROC-AUC {{ with query \"max(credit_model_auc_drop)\" }}{{ . | first | value | printf \"%.3f\" }}{{ end }}. Связь признаков и дефолта изменилась, нужно переобучение на свежих метках."
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditconceptdrift
+
+      - alert: CreditModelPerformanceDecay
+        expr: max(credit_model_auc_drop) > 0.03
+        for: 5m
+        labels:
+          severity: critical
+          team: ml
+        annotations:
+          summary: "ROC-AUC ниже эталона на {{ $value | printf \"%.3f\" }}"
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditconceptdrift
+
+      - alert: CreditRetrainingRecommended
+        expr: max(credit_retraining_recommended) == 1
+        for: 5m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: Мониторинг рекомендует переобучение
+          description: DAG credit_scoring_retraining подхватит сигнал на ближайшем запуске.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditretrainingrecommended
+
+      - alert: CreditDriftMonitorStale
+        expr: time() - max(credit_drift_last_run_timestamp_seconds) > 3 * 3600
+        for: 10m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: Проверка дрифта не запускалась больше 3 часов
+          description: CronJob drift-monitor падает или не планируется - мониторинг модели слеп.
+          runbook_url: https://github.com/OWNER/credit-scoring/blob/main/docs/runbook.md#creditdriftmonitorstale
+
+      - alert: CreditDriftWindowTooSmall
+        expr: max(credit_drift_rows) < 500
+        for: 2h
+        labels:
+          severity: info
+          team: ml
+        annotations:
+          summary: "В окне дрифта только {{ $value }} заявок"
+          description: Статистические тесты дрифта на малой выборке ненадежны.
