@@ -1,0 +1,232 @@
+{
+  "timestamp": 1797173747,
+  "model_version": "nn-20261213-7cd75bbb",
+  "rows": {
+    "reference": 8000,
+    "current": 2000
+  },
+  "data_drift": {
+    "detected": true,
+    "share": 0.8148148148148148,
+    "threshold": 0.3,
+    "drifted_features": [
+      "AGE",
+      "BILL_AMT1",
+      "BILL_AMT2",
+      "BILL_AMT3",
+      "BILL_AMT4",
+      "BILL_AMT5",
+      "BILL_AMT6",
+      "LIMIT_BAL",
+      "PAY_0",
+      "PAY_2",
+      "PAY_3",
+      "PAY_4",
+      "PAY_5",
+      "PAY_6",
+      "PAY_AMT1",
+      "PAY_AMT2",
+      "PAY_AMT3",
+      "PAY_AMT4",
+      "PAY_AMT6",
+      "n_late_payments",
+      "pay_status_mean",
+      "utilization"
+    ],
+    "features": {
+      "LIMIT_BAL": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.5675403365807156,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "SEX": {
+        "method": "Jensen-Shannon distance",
+        "score": 0.0007229179175350908,
+        "threshold": 0.1,
+        "drifted": false
+      },
+      "EDUCATION": {
+        "method": "Jensen-Shannon distance",
+        "score": 0.046533825023534245,
+        "threshold": 0.1,
+        "drifted": false
+      },
+      "MARRIAGE": {
+        "method": "Jensen-Shannon distance",
+        "score": 0.09194646786244362,
+        "threshold": 0.1,
+        "drifted": false
+      },
+      "AGE": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.42239946324462174,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "PAY_0": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.20296344176355038,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "PAY_2": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.22756565599038356,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "PAY_3": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.21298018237047542,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "PAY_4": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.21239611337922057,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "PAY_5": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.23127868492732984,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "PAY_6": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.20596683835278107,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "BILL_AMT1": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.19819247584235977,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "BILL_AMT2": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.19231151248434872,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "BILL_AMT3": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.19093255981323934,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "BILL_AMT4": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.18792484561998068,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "BILL_AMT5": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.1944686512615519,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "BILL_AMT6": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.18697339401576868,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "PAY_AMT1": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.10030933206953029,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "PAY_AMT2": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.10091259247060098,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "PAY_AMT3": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.1313880972700278,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "PAY_AMT4": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.1073036679805292,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "PAY_AMT5": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.09842531492227953,
+        "threshold": 0.1,
+        "drifted": false
+      },
+      "PAY_AMT6": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.12539822658152427,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "utilization": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.2501469782038961,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "n_late_payments": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.16418218984902583,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "pay_status_mean": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.2529730704065139,
+        "threshold": 0.1,
+        "drifted": true
+      },
+      "payment_ratio": {
+        "method": "Wasserstein distance (normed)",
+        "score": 0.01276582921638498,
+        "threshold": 0.1,
+        "drifted": false
+      }
+    }
+  },
+  "prediction_drift": {
+    "method": "Wasserstein distance (normed)",
+    "score": 0.2562585117581856,
+    "threshold": 0.1,
+    "drifted": true,
+    "psi": 0.11939636069351059,
+    "psi_band": "moderate",
+    "mean_reference": 0.23746930983662606,
+    "mean_current": 0.28630302782356737
+  },
+  "performance": {
+    "current": {
+      "roc_auc": 0.7875273409642346,
+      "precision": 0.6462765957446809,
+      "recall": 0.4831013916500994,
+      "f1": 0.552901023890785
+    },
+    "reference_roc_auc": 0.7766689818581338,
+    "auc_drop": -0.010858359106100779,
+    "max_auc_drop": 0.03,
+    "decay_detected": false,
+    "concept_drift_detected": false,
+    "target_rate_reference": 0.227,
+    "target_rate_current": 0.2515
+  },
+  "status": "covariate_shift",
+  "retraining_recommended": false,
+  "reports": {
+    "data_drift": "reports/drift/covariate/data_drift_report.html",
+    "model_quality": "reports/drift/covariate/model_quality_report.html"
+  }
+}

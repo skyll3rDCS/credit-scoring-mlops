@@ -1,0 +1,11 @@
+{
+  "retrain": true,
+  "reasons": [
+    "drift:concept_drift",
+    "performance"
+  ],
+  "new_labeled_rows": 1200,
+  "days_since_training": null,
+  "drift_status": "concept_drift",
+  "decided_at": 1797173825
+}
